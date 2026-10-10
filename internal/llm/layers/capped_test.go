@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sloanahrens/agent-lab/internal/llm"
 	"github.com/sloanahrens/agent-lab/internal/llm/ledger"
@@ -19,11 +20,44 @@ func req() llm.Request {
 
 func TestEstimateInputTokensOverestimates(t *testing.T) {
 	r := llm.Request{System: "abcdef", Messages: []llm.Message{{Role: "user", Text: "abc"}}}
-	if got := EstimateInputTokens(r); got != 3 { // 9 bytes / 3
+	if got := EstimateInputTokens(r); got != 265 { // 6 + 3 bytes + 256
 		t.Fatalf("got %d", got)
 	}
-	if got := EstimateInputTokens(llm.Request{Messages: []llm.Message{{Text: "ab"}}}); got != 1 { // ceil(2/3)
+	if got := EstimateInputTokens(llm.Request{Messages: []llm.Message{{Text: "ab"}}}); got != 258 { // 2 bytes + 256
 		t.Fatalf("got %d", got)
+	}
+}
+
+func TestEstimateInputTokensHardUpperBound(t *testing.T) {
+	tests := []struct {
+		name string
+		req  llm.Request
+		want int
+	}{
+		{"empty request", llm.Request{}, 256},
+		{"3 bytes of text", llm.Request{Messages: []llm.Message{{Role: "user", Text: "abc"}}}, 259},
+		{"system and message bytes are summed",
+			llm.Request{System: "ab", Messages: []llm.Message{{Role: "user", Text: "cde"}, {Role: "assistant", Text: "f"}}}, 262},
+		{"multi-byte UTF-8 counts bytes, not runes",
+			llm.Request{System: "héllo", Messages: []llm.Message{{Role: "user", Text: "日本"}}}, 268},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := EstimateInputTokens(tc.req); got != tc.want {
+				t.Fatalf("EstimateInputTokens = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEstimateInputTokensCountsBytesNotRunes(t *testing.T) {
+	const text = "日本語はバイト" // 7 runes, 21 bytes
+	got := EstimateInputTokens(llm.Request{Messages: []llm.Message{{Role: "user", Text: text}}})
+	if want := len(text) + 256; got != want {
+		t.Fatalf("EstimateInputTokens = %d, want %d (bytes + 256)", got, want)
+	}
+	if runes := utf8.RuneCountInString(text); got <= runes+256 {
+		t.Fatalf("EstimateInputTokens = %d does not exceed the rune-count bound %d", got, runes+256)
 	}
 }
 
@@ -43,6 +77,41 @@ func TestCappedSettlesActualCostAndSetsResponseCost(t *testing.T) {
 	tot, _ := l.MonthTotal(time.Now())
 	if tot.USD != 2.0 || tot.Open != 0 {
 		t.Fatalf("ledger = %+v", tot)
+	}
+}
+
+func TestCappedSettleAboveReserveRecordsActualCost(t *testing.T) {
+	l := ledger.Open(t.TempDir(), time.Second)
+	var reserved ledger.Total
+	s := &stub.Stub{Reply: func(r llm.Request) (llm.Response, error) {
+		// Reserve runs before the call, so the worst-case amount is on the
+		// ledger by the time the provider is reached.
+		tot, err := l.MonthTotal(time.Now())
+		if err != nil {
+			t.Fatalf("MonthTotal during the call: %v", err)
+		}
+		reserved = tot
+		// A provider whose real input count runs past the estimate: the
+		// ledger must record the actual cost, not the reserve.
+		return llm.Response{Text: "ok", InTokens: 1_000_000, Model: r.Model}, nil
+	}}
+	c := Capped{Next: s, L: l, CapUSD: 50, Prices: prices}
+	resp, err := c.Complete(context.Background(), req())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reserved.Open != 1 || reserved.USD <= 0 {
+		t.Fatalf("want one open reserve during the call, got %+v", reserved)
+	}
+	if resp.CostUSD <= reserved.USD {
+		t.Fatalf("test needs a settle above the reserve: reserve %v, actual %v", reserved.USD, resp.CostUSD)
+	}
+	tot, err := l.MonthTotal(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tot.USD != resp.CostUSD || tot.Open != 0 || tot.Settled != 1 {
+		t.Fatalf("MonthTotal = %+v, want the actual cost %v settled", tot, resp.CostUSD)
 	}
 }
 
