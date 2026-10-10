@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -101,5 +102,98 @@ func TestConcurrentReservesNeverExceedCap(t *testing.T) {
 	tot, _ := l.MonthTotal(l.now())
 	if tot.USD > cap {
 		t.Fatalf("total %v exceeds cap", tot.USD)
+	}
+}
+
+func TestReserveRejectsBadAmounts(t *testing.T) {
+	l := newL(t)
+	for _, worst := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if _, err := l.Reserve("eval", "m", worst, 50); !errors.Is(err, llm.ErrInvalidRequest) {
+			t.Errorf("worstUSD %v: err = %v, want ErrInvalidRequest", worst, err)
+		}
+	}
+	for _, capv := range []float64{0, -1, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if _, err := l.Reserve("eval", "m", 1, capv); !errors.Is(err, llm.ErrInvalidRequest) {
+			t.Errorf("capUSD %v: err = %v, want ErrInvalidRequest", capv, err)
+		}
+	}
+	if tot, err := l.MonthTotal(l.now()); err != nil || tot != (Total{}) {
+		t.Fatalf("rejected reserves must write nothing: %+v, %v", tot, err)
+	}
+}
+
+func TestSettleRejectsBadAmounts(t *testing.T) {
+	l := newL(t)
+	r, err := l.Reserve("eval", "m", 1, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, usd := range []float64{-0.5, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if err := l.Settle(r, 1, 1, usd, false); !errors.Is(err, llm.ErrInvalidRequest) {
+			t.Errorf("usd %v: err = %v, want ErrInvalidRequest", usd, err)
+		}
+	}
+	for _, n := range []int{-1} {
+		if err := l.Settle(r, n, 0, 0.5, false); !errors.Is(err, llm.ErrInvalidRequest) {
+			t.Errorf("in %d: err = %v, want ErrInvalidRequest", n, err)
+		}
+		if err := l.Settle(r, 0, n, 0.5, false); !errors.Is(err, llm.ErrInvalidRequest) {
+			t.Errorf("out %d: err = %v, want ErrInvalidRequest", n, err)
+		}
+	}
+}
+
+func TestNegativeReserveCannotLowerMonthTotal(t *testing.T) {
+	l := newL(t)
+	if _, err := l.Reserve("eval", "m", 5, 50); err != nil {
+		t.Fatal(err)
+	}
+	before, err := l.MonthTotal(l.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Reserve("eval", "m", -1000, 50); !errors.Is(err, llm.ErrInvalidRequest) {
+		t.Fatalf("negative worst case: err = %v, want ErrInvalidRequest", err)
+	}
+	after, err := l.MonthTotal(l.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.USD != before.USD || after != before {
+		t.Fatalf("total changed: %+v -> %+v", before, after)
+	}
+}
+
+func TestHandEditedNegativeLineIsCorrupt(t *testing.T) {
+	l := newL(t)
+	dir := filepath.Join(l.dir, "ledger")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lines := `{"v":1,"id":"c_1","kind":"reserve","ts":"2026-10-10T00:00:00Z","usd":10}
+{"v":1,"id":"c_1","kind":"settle","ts":"2026-10-10T00:00:01Z","usd":-5}
+`
+	if err := os.WriteFile(filepath.Join(dir, "2026-10.jsonl"), []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Reserve("eval", "m", 0.01, 50); !errors.Is(err, llm.ErrLedgerCorrupt) {
+		t.Fatalf("err = %v, want ErrLedgerCorrupt", err)
+	}
+}
+
+func TestNonFiniteLineIsCorrupt(t *testing.T) {
+	l := newL(t)
+	dir := filepath.Join(l.dir, "ledger")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A JSON number that overflows float64 must still fail closed rather than
+	// counting as +Inf spend.
+	line := `{"v":1,"id":"c_1","kind":"reserve","ts":"2026-10-10T00:00:00Z","usd":1e999}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "2026-10.jsonl"), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Reserve("eval", "m", 0.01, 50); !errors.Is(err, llm.ErrLedgerCorrupt) {
+		t.Fatalf("err = %v, want ErrLedgerCorrupt", err)
 	}
 }

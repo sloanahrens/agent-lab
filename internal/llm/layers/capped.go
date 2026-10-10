@@ -32,6 +32,12 @@ func EstimateInputTokens(req llm.Request) int {
 }
 
 func (c Capped) Complete(ctx context.Context, req llm.Request) (llm.Response, error) {
+	if req.MaxTokens < 1 {
+		// Nothing to reserve for a call that cannot ask for output; a
+		// negative MaxTokens would even make the worst case negative and
+		// lower the month total.
+		return llm.Response{}, fmt.Errorf("%w: max_tokens %d", llm.ErrInvalidRequest, req.MaxTokens)
+	}
 	price, ok := c.Prices[req.Model]
 	if !ok {
 		return llm.Response{}, fmt.Errorf("%w: %q", llm.ErrUnknownModel, req.Model)
