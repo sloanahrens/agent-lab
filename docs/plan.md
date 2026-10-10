@@ -1839,7 +1839,10 @@ func TestRepairFeedsErrorBackAndSumsCost(t *testing.T) {
 		t.Fatalf("schema not in system prompt: %q", calls[0].System)
 	}
 	msgs := calls[1].Messages
-	if len(msgs) != 3 || msgs[1].Role != "assistant" || msgs[1].Text != `{"ok":"yes"}` || msgs[2].Role != "user" || !strings.Contains(msgs[2].Text, "cannot unmarshal") {
+	// The caller passed no messages, so the repair call carries exactly the two
+	// turns the loop appends after them: the bad output as assistant, then the
+	// validation error as user.
+	if len(msgs) != 2 || msgs[0].Role != "assistant" || msgs[0].Text != `{"ok":"yes"}` || msgs[1].Role != "user" || !strings.Contains(msgs[1].Text, "cannot unmarshal") {
 		t.Fatalf("repair turns wrong: %+v", msgs)
 	}
 	if len(calls[0].Messages) != 0 {

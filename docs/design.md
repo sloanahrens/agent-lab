@@ -194,8 +194,8 @@ func Complete[T any](
   repairs are for parse failures only.
 - On `ErrUnparseable`, write the last raw output and parse error to
   `<SaveDir>/unparseable-<ts>-<tag>.txt` (mirrors om's `saveUnparseableOutput`;
-  default is the state dir, not the repo). Never log prompt or response text
-  to stdout.
+  an empty `SaveDir` means `os.TempDir()`, not the repo). Never log prompt or
+  response text to stdout.
 - The fence-stripping and single-object extraction logic is copied from om
   (about 40 lines) with its own tests, because agent-lab cannot import om's
   `internal` packages. A shared module can be a later bead if both repos need
