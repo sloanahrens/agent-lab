@@ -13,6 +13,7 @@ import (
 const good = `{
  "cap_usd": 50, "call_timeout_sec": 120, "max_retries": 3,
  "lock_wait_ms": 3000, "orphan_after_sec": 180,
+ "default_max_tokens": 2048,
  "default_tier": "cheap",
  "tags": ["om-judge", "eval"],
  "approved": ["om-judge"],
@@ -66,6 +67,11 @@ func TestLoadRejects(t *testing.T) {
 		"approved not a tag": strings.Replace(good, `"approved": ["om-judge"]`, `"approved": ["ghost"]`, 1),
 		"default tier gone":  strings.Replace(good, `"default_tier": "cheap"`, `"default_tier": "zzz"`, 1),
 		"tier bad provider":  strings.Replace(good, `"provider": "claude"`, `"provider": "ghost"`, 1),
+		// default_max_tokens is required: strict decode leaves a missing
+		// field at zero, and zero must not validate.
+		"missing default max tokens":  strings.Replace(good, `"default_max_tokens": 2048,`, ``, 1),
+		"zero default max tokens":     strings.Replace(good, `"default_max_tokens": 2048`, `"default_max_tokens": 0`, 1),
+		"negative default max tokens": strings.Replace(good, `"default_max_tokens": 2048`, `"default_max_tokens": -1`, 1),
 	}
 	for name, s := range cases {
 		if _, err := Load(write(t, s)); err == nil {
@@ -90,6 +96,9 @@ func TestRepoConfigLoads(t *testing.T) {
 	}
 	if c.DefaultTier != "cheap" {
 		t.Fatalf("default tier = %q, want cheap", c.DefaultTier)
+	}
+	if c.DefaultMaxTokens != 2048 {
+		t.Fatalf("default_max_tokens = %d, want 2048", c.DefaultMaxTokens)
 	}
 	// The 10-10 model policy: flash and Sonnet are the two ordinary models,
 	// anything above them needs approval, and the strong tier is gone.
@@ -123,9 +132,11 @@ func TestValidateRejectsBadNumbers(t *testing.T) {
 		return c
 	}
 	cases := map[string]func(*Config){
-		"negative cap": func(c *Config) { c.CapUSD = -1 },
-		"NaN cap":      func(c *Config) { c.CapUSD = math.NaN() },
-		"infinite cap": func(c *Config) { c.CapUSD = math.Inf(1) },
+		"negative cap":                func(c *Config) { c.CapUSD = -1 },
+		"NaN cap":                     func(c *Config) { c.CapUSD = math.NaN() },
+		"infinite cap":                func(c *Config) { c.CapUSD = math.Inf(1) },
+		"zero default max tokens":     func(c *Config) { c.DefaultMaxTokens = 0 },
+		"negative default max tokens": func(c *Config) { c.DefaultMaxTokens = -1 },
 		"negative in price": func(c *Config) {
 			c.Prices["deepseek-v4-flash"] = llm.Price{InPerM: -0.30, OutPerM: 1.20}
 		},

@@ -15,6 +15,7 @@ var (
 	ErrLedgerCorrupt  = errors.New("llm: ledger has an unparseable line")
 	ErrNoFixture      = errors.New("llm: no recorded fixture for request")
 	ErrUnparseable    = errors.New("llm: model output failed validation")
+	ErrTruncated      = errors.New("llm: reply stopped at max_tokens before any text")
 	ErrNoKey          = errors.New("llm: api key unavailable")
 )
 

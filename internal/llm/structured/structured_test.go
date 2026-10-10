@@ -113,3 +113,58 @@ func TestNoRepairsOption(t *testing.T) {
 		t.Fatalf("err=%v calls=%d", err, len(s.Calls()))
 	}
 }
+
+// truncatedStub replies once with a max_tokens stop and no text, counting
+// calls. Repairs or retries would call it again, which the tests assert
+// against.
+func truncated(text string) *stub.Stub {
+	return &stub.Stub{Reply: func(llm.Request) (llm.Response, error) {
+		return llm.Response{Text: text, InTokens: 10, OutTokens: 500, CostUSD: 0.02, StopReason: "max_tokens"}, nil
+	}}
+}
+
+func TestTruncatedEmptyReplyFailsWithoutRepair(t *testing.T) {
+	for _, text := range []string{"", " \n\t "} {
+		s := truncated(text)
+		_, resp, err := Complete(context.Background(), s, llm.Request{Tag: "eval"}, parseVerdict, Options{})
+		if !errors.Is(err, llm.ErrTruncated) {
+			t.Fatalf("text %q: err = %v, want ErrTruncated", text, err)
+		}
+		// Repairing a cut-off reply would pay again for the same truncation.
+		if len(s.Calls()) != 1 {
+			t.Fatalf("text %q: calls = %d, want exactly 1", text, len(s.Calls()))
+		}
+		if resp.Attempts != 1 || resp.InTokens != 10 || resp.OutTokens != 500 || resp.CostUSD != 0.02 {
+			t.Fatalf("text %q: totals = %+v", text, resp)
+		}
+		if !strings.Contains(err.Error(), "attempt 1") || !strings.Contains(err.Error(), "out 500") {
+			t.Fatalf("text %q: error must carry the attempt count and totals: %v", text, err)
+		}
+	}
+}
+
+func TestTruncatedWithTextStillParses(t *testing.T) {
+	// A cut-off reply that happens to hold a complete object is still usable.
+	s := truncated(`{"ok":true}`)
+	v, resp, err := Complete(context.Background(), s, llm.Request{Tag: "eval"}, parseVerdict, Options{})
+	if err != nil || !v.OK || resp.Attempts != 1 {
+		t.Fatalf("v=%+v resp=%+v err=%v", v, resp, err)
+	}
+}
+
+func TestTruncatedWithTextStillRepairs(t *testing.T) {
+	// Truncated text that does not parse is an ordinary failure: parse runs
+	// and the repair loop applies.
+	i := 0
+	s := &stub.Stub{Reply: func(llm.Request) (llm.Response, error) {
+		i++
+		if i == 1 {
+			return llm.Response{Text: `{"ok":`, StopReason: "max_tokens"}, nil
+		}
+		return llm.Response{Text: `{"ok":true}`, StopReason: "end_turn"}, nil
+	}}
+	v, resp, err := Complete(context.Background(), s, llm.Request{Tag: "eval"}, parseVerdict, Options{})
+	if err != nil || !v.OK || resp.Attempts != 2 || len(s.Calls()) != 2 {
+		t.Fatalf("v=%+v resp=%+v calls=%d err=%v", v, resp, len(s.Calls()), err)
+	}
+}
