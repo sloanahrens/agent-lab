@@ -65,9 +65,7 @@ func TestRepairFeedsErrorBackAndSumsCost(t *testing.T) {
 	// The caller passed no messages, so the repair call carries exactly the two
 	// turns the loop appends: the bad output as assistant, then the validation
 	// error as user (design section 6; plan Task 8 note "repair calls append
-	// exactly two turns after the caller's messages"). The plan's test block
-	// asserted three messages at indices 1 and 2, which no implementation in
-	// the plan or design produces.
+	// exactly two turns after the caller's messages").
 	msgs := calls[1].Messages
 	if len(msgs) != 2 || msgs[0].Role != "assistant" || msgs[0].Text != `{"ok":"yes"}` || msgs[1].Role != "user" || !strings.Contains(msgs[1].Text, "cannot unmarshal") {
 		t.Fatalf("repair turns wrong: %+v", msgs)
