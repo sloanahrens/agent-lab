@@ -16,11 +16,12 @@ import (
 // keyed is the canonical request: fixed field order, resolved model, no
 // per-run values and not the tier name (the tier is already resolved into Model).
 type keyed struct {
-	Tag       string        `json:"tag"`
-	Model     string        `json:"model"`
-	System    string        `json:"system"`
-	Messages  []llm.Message `json:"messages"`
-	MaxTokens int           `json:"max_tokens"`
+	Tag             string        `json:"tag"`
+	Model           string        `json:"model"`
+	System          string        `json:"system"`
+	Messages        []llm.Message `json:"messages"`
+	MaxTokens       int           `json:"max_tokens"`
+	DisableThinking bool          `json:"disable_thinking"`
 }
 
 func canonical(req llm.Request) keyed {
@@ -28,7 +29,7 @@ func canonical(req llm.Request) keyed {
 	if msgs == nil {
 		msgs = []llm.Message{}
 	}
-	return keyed{req.Tag, req.Model, req.System, msgs, req.MaxTokens}
+	return keyed{req.Tag, req.Model, req.System, msgs, req.MaxTokens, req.DisableThinking}
 }
 
 // Key is the hex SHA-256 of the canonical request JSON.
@@ -39,11 +40,12 @@ func Key(req llm.Request) string {
 }
 
 type fixture struct {
-	Request   keyed  `json:"request"`
-	Text      string `json:"text"`
-	InTokens  int    `json:"in_tokens"`
-	OutTokens int    `json:"out_tokens"`
-	Model     string `json:"model"`
+	Request    keyed  `json:"request"`
+	Text       string `json:"text"`
+	InTokens   int    `json:"in_tokens"`
+	OutTokens  int    `json:"out_tokens"`
+	Model      string `json:"model"`
+	StopReason string `json:"stop_reason"`
 }
 
 func path(dir string, req llm.Request) string { return filepath.Join(dir, Key(req)+".json") }
@@ -67,7 +69,10 @@ func (r *Replayer) Complete(_ context.Context, req llm.Request) (llm.Response, e
 	if err := json.Unmarshal(b, &f); err != nil {
 		return llm.Response{}, fmt.Errorf("fixture %s: %w", path(r.dir, req), err)
 	}
-	return llm.Response{Text: f.Text, InTokens: f.InTokens, OutTokens: f.OutTokens, Model: f.Model}, nil
+	return llm.Response{
+		Text: f.Text, InTokens: f.InTokens, OutTokens: f.OutTokens,
+		Model: f.Model, StopReason: f.StopReason,
+	}, nil
 }
 
 // Recorder calls a real provider and writes the fixture. Host only: it is
@@ -89,7 +94,10 @@ func (r *Recorder) Complete(ctx context.Context, req llm.Request) (llm.Response,
 	if err != nil {
 		return llm.Response{}, err
 	}
-	b, err := json.MarshalIndent(fixture{canonical(req), resp.Text, resp.InTokens, resp.OutTokens, resp.Model}, "", "  ")
+	b, err := json.MarshalIndent(fixture{
+		Request: canonical(req), Text: resp.Text, InTokens: resp.InTokens,
+		OutTokens: resp.OutTokens, Model: resp.Model, StopReason: resp.StopReason,
+	}, "", "  ")
 	if err != nil {
 		return llm.Response{}, err
 	}
