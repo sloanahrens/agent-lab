@@ -1,0 +1,65 @@
+package layers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/sloanahrens/agent-lab/internal/llm"
+	"github.com/sloanahrens/agent-lab/internal/llm/ledger"
+)
+
+// Capped enforces the monthly cap. Before the call it reserves the worst-case
+// cost (estimated input tokens plus MaxTokens of output); after the call it
+// settles the actual cost. A call that returns an error settles as unbilled,
+// unless the error is a *llm.TransportError with Status 0: that is a timeout
+// or a dropped connection, the request may have been billed upstream, so its
+// reserve is left open and counts at worst case.
+type Capped struct {
+	Next   llm.Provider
+	L      *ledger.Ledger
+	CapUSD float64
+	Prices map[string]llm.Price
+}
+
+// EstimateInputTokens overestimates: ceil(total UTF-8 bytes / 3).
+func EstimateInputTokens(req llm.Request) int {
+	n := len(req.System)
+	for _, m := range req.Messages {
+		n += len(m.Text)
+	}
+	return (n + 2) / 3
+}
+
+func (c Capped) Complete(ctx context.Context, req llm.Request) (llm.Response, error) {
+	price, ok := c.Prices[req.Model]
+	if !ok {
+		return llm.Response{}, fmt.Errorf("%w: %q", llm.ErrUnknownModel, req.Model)
+	}
+	worst := price.Cost(EstimateInputTokens(req), req.MaxTokens)
+	r, err := c.L.Reserve(req.Tag, req.Model, worst, c.CapUSD)
+	if err != nil {
+		return llm.Response{}, err
+	}
+	resp, callErr := c.Next.Complete(ctx, req)
+	if callErr != nil {
+		var te *llm.TransportError
+		if errors.As(callErr, &te) && te.Status == 0 {
+			// No response reached us, so we cannot know whether the provider
+			// billed it. Leave the reserve open; it stays at worst case.
+			return llm.Response{}, callErr
+		}
+		if serr := c.L.Settle(r, 0, 0, 0, true); serr != nil {
+			return llm.Response{}, fmt.Errorf("%w (and settle failed: %v)", callErr, serr)
+		}
+		return llm.Response{}, callErr
+	}
+	resp.CostUSD = price.Cost(resp.InTokens, resp.OutTokens)
+	if resp.Model == "" {
+		resp.Model = req.Model
+	}
+	if err := c.L.Settle(r, resp.InTokens, resp.OutTokens, resp.CostUSD, false); err != nil {
+		return llm.Response{}, fmt.Errorf("llm: call succeeded but settle failed (reserve stays at worst case): %w", err)
+	}
+	return resp, nil
+}
