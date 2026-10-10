@@ -16,8 +16,8 @@ func testCfg() config.Config {
 		Tags:        []string{"eval", "om-judge"},
 		Approved:    []string{"om-judge"},
 		Tiers: map[string]config.Tier{
-			"cheap":  {Provider: "deepseek", Model: "flash"},
-			"strong": {Provider: "claude", Model: "sonnet", RequiresApproval: true},
+			"cheap": {Provider: "deepseek", Model: "flash"},
+			"gated": {Provider: "claude", Model: "sonnet", RequiresApproval: true},
 		},
 	}
 }
@@ -34,7 +34,7 @@ func TestTieredStampsDefaultAndNamedTier(t *testing.T) {
 	s := &stub.Stub{}
 	tl := Tiered{Next: s, Cfg: testCfg()}
 	tl.Complete(context.Background(), llm.Request{Tag: "eval"})
-	tl.Complete(context.Background(), llm.Request{Tag: "eval", Tier: "strong", Model: "caller-set", NeedsApproval: false})
+	tl.Complete(context.Background(), llm.Request{Tag: "eval", Tier: "gated", Model: "caller-set", NeedsApproval: false})
 	c := s.Calls()
 	if c[0].Model != "flash" || c[0].Provider != "deepseek" || c[0].NeedsApproval {
 		t.Fatalf("default: %+v", c[0])

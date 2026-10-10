@@ -8,9 +8,9 @@
  "tags": ["eval", "om-judge", "debate", "router", "memory"],
  "approved": [],
  "tiers": {
-  "cheap":  {"provider": "deepseek", "model": "deepseek-v4-flash"},
-  "judge":  {"provider": "deepseek", "model": "deepseek-v4-pro"},
-  "strong": {"provider": "claude", "model": "claude-sonnet-5-5", "requires_approval": true}
+  "cheap":    {"provider": "deepseek", "model": "deepseek-v4-flash"},
+  "standard": {"provider": "claude", "model": "claude-sonnet-5-5"},
+  "judge":    {"provider": "deepseek", "model": "deepseek-v4-pro", "requires_approval": true}
  },
  "providers": {
   "deepseek": {"base_url": "https://api.deepseek.com/anthropic", "key_file": "~/.config/gt/deepseek.env", "key_var": "DEEPSEEK_API_KEY"},
