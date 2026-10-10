@@ -1220,10 +1220,10 @@ func req() llm.Request {
 
 func TestEstimateInputTokensOverestimates(t *testing.T) {
 	r := llm.Request{System: "abcdef", Messages: []llm.Message{{Role: "user", Text: "abc"}}}
-	if got := EstimateInputTokens(r); got != 3 { // 9 bytes / 3
+	if got := EstimateInputTokens(r); got != 265 { // 6 + 3 bytes + 256
 		t.Fatalf("got %d", got)
 	}
-	if got := EstimateInputTokens(llm.Request{Messages: []llm.Message{{Text: "ab"}}}); got != 1 { // ceil(2/3)
+	if got := EstimateInputTokens(llm.Request{Messages: []llm.Message{{Text: "ab"}}}); got != 258 { // 2 bytes + 256
 		t.Fatalf("got %d", got)
 	}
 }
@@ -1313,13 +1313,19 @@ type Capped struct {
 	Prices map[string]llm.Price
 }
 
-// EstimateInputTokens overestimates: ceil(total UTF-8 bytes / 3).
+// EstimateInputTokens is a hard upper bound on the input tokens a call will be
+// billed for: every token is at least one byte, so the request's total UTF-8
+// bytes bound its token count. The 256 covers the role markers and template
+// overhead the provider adds, which a short or non-English prompt would
+// otherwise push past a bytes/3 estimate. Input cost at this bound is
+// negligible against the cap (10 KB of prompt is about $0.003), and output at
+// MaxTokens still dominates, so erring this far high costs nothing.
 func EstimateInputTokens(req llm.Request) int {
 	n := len(req.System)
 	for _, m := range req.Messages {
 		n += len(m.Text)
 	}
-	return (n + 2) / 3
+	return n + 256
 }
 
 func (c Capped) Complete(ctx context.Context, req llm.Request) (llm.Response, error) {
