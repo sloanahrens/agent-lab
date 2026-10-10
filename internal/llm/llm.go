@@ -9,7 +9,8 @@ type Message struct {
 }
 
 // Request is one model call. Callers set Tag, Tier (optional), System,
-// Messages and MaxTokens. Provider, Model and NeedsApproval are stamped by
+// Messages and MaxTokens. Tier is "cheap" | "standard" | "judge"; empty means
+// the config's default tier. Provider, Model and NeedsApproval are stamped by
 // the Tiered layer and ignored if a caller sets them.
 type Request struct {
 	Tag       string    `json:"tag"`

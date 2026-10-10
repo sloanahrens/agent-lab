@@ -14,9 +14,9 @@ const good = `{
  "tags": ["om-judge", "eval"],
  "approved": ["om-judge"],
  "tiers": {
-  "cheap":  {"provider": "deepseek", "model": "deepseek-v4-flash"},
-  "judge":  {"provider": "deepseek", "model": "deepseek-v4-pro"},
-  "strong": {"provider": "claude", "model": "claude-sonnet-5-5", "requires_approval": true}
+  "cheap":    {"provider": "deepseek", "model": "deepseek-v4-flash"},
+  "standard": {"provider": "claude", "model": "claude-sonnet-5-5"},
+  "judge":    {"provider": "deepseek", "model": "deepseek-v4-pro", "requires_approval": true}
  },
  "providers": {
   "deepseek": {"base_url": "https://api.deepseek.com/anthropic", "key_file": "~/.config/gt/deepseek.env", "key_var": "DEEPSEEK_API_KEY"},
@@ -87,6 +87,19 @@ func TestRepoConfigLoads(t *testing.T) {
 	}
 	if c.DefaultTier != "cheap" {
 		t.Fatalf("default tier = %q, want cheap", c.DefaultTier)
+	}
+	// The 10-10 model policy: flash and Sonnet are the two ordinary models,
+	// anything above them needs approval, and the strong tier is gone.
+	if len(c.Tiers) != 3 {
+		t.Fatalf("tiers = %v, want exactly cheap, standard, judge", c.Tiers)
+	}
+	standard, err := c.Tier("standard")
+	if err != nil || standard.Provider != "claude" || standard.Model != "claude-sonnet-5-5" || standard.RequiresApproval {
+		t.Fatalf("standard tier = %+v, %v", standard, err)
+	}
+	judge, err := c.Tier("judge")
+	if err != nil || judge.Provider != "deepseek" || judge.Model != "deepseek-v4-pro" || !judge.RequiresApproval {
+		t.Fatalf("judge tier = %+v, %v", judge, err)
 	}
 	if len(c.Approved) != 0 {
 		t.Fatalf("approved = %v, want empty", c.Approved)

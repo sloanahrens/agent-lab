@@ -19,6 +19,27 @@ func TestReadKey(t *testing.T) {
 	}
 }
 
+// TestRepoConfigClaudeProviderFailsClosed pins the 10-10 model policy: the
+// standard tier names the claude provider, but no Claude provider exists yet
+// (its base_url/key_file/key_var are empty), so reading its key must fail
+// closed with llm.ErrNoKey rather than return an empty key and a nil error.
+func TestRepoConfigClaudeProviderFailsClosed(t *testing.T) {
+	c, err := Load(filepath.Join("..", "..", "..", "config", "llm.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	standard, err := c.Tier("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if standard.Provider != "claude" {
+		t.Fatalf("standard tier provider = %q, want claude", standard.Provider)
+	}
+	if _, err := ReadKey(c.Providers[standard.Provider]); !errors.Is(err, llm.ErrNoKey) {
+		t.Fatalf("ReadKey(claude provider) = %v, want ErrNoKey", err)
+	}
+}
+
 func TestReadKeyFailsClosed(t *testing.T) {
 	for name, p := range map[string]ProviderCfg{
 		"missing file": {KeyFile: "/nonexistent/k.env", KeyVar: "X"},

@@ -15,8 +15,8 @@ func cfg() config.Config {
 		CapUSD: 50, CallTimeoutSec: 5, MaxRetries: 1, LockWaitMs: 1000, OrphanAfterSec: 180,
 		DefaultTier: "cheap", Tags: []string{"eval", "om-judge"}, Approved: []string{"om-judge"},
 		Tiers: map[string]config.Tier{
-			"cheap":  {Provider: "deepseek", Model: "flash"},
-			"strong": {Provider: "claude", Model: "sonnet", RequiresApproval: true},
+			"cheap": {Provider: "deepseek", Model: "flash"},
+			"gated": {Provider: "claude", Model: "sonnet", RequiresApproval: true},
 		},
 		Providers: map[string]config.ProviderCfg{"deepseek": {}, "claude": {}},
 		Prices:    map[string]llm.Price{"flash": {InPerM: 1, OutPerM: 2}, "sonnet": {InPerM: 3, OutPerM: 15}},
@@ -34,7 +34,7 @@ func TestEndToEndLayers(t *testing.T) {
 	if err != nil || resp.Model != "flash" || resp.CostUSD <= 0 || len(ds.Calls()) != 1 {
 		t.Fatalf("default path: %+v %v", resp, err)
 	}
-	r.Tier = "strong"
+	r.Tier = "gated"
 	if _, err := p.Complete(ctx, r); !errors.Is(err, llm.ErrNotApproved) || len(cl.Calls()) != 0 {
 		t.Fatalf("unapproved tag must be refused: %v", err)
 	}
