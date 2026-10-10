@@ -1,0 +1,142 @@
+// Package config loads the agent-lab provider wrapper's JSON config and reads
+// the API key. It is one of only two packages allowed to touch a secret; the
+// value it returns never appears in an error string or a log line.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/sloanahrens/agent-lab/internal/llm"
+)
+
+// Tier maps a capability tier name to a provider config name and model.
+// RequiresApproval marks a tier whose use must be on the approved tag list.
+type Tier struct {
+	Provider         string `json:"provider"`
+	Model            string `json:"model"`
+	RequiresApproval bool   `json:"requires_approval"`
+}
+
+// ProviderCfg is where a provider's API base URL and key live.
+type ProviderCfg struct {
+	BaseURL string `json:"base_url"`
+	KeyFile string `json:"key_file"`
+	KeyVar  string `json:"key_var"`
+}
+
+// Config is the strict-decoded contents of config/llm.json.
+type Config struct {
+	CapUSD         float64                `json:"cap_usd"`
+	CallTimeoutSec int                    `json:"call_timeout_sec"`
+	MaxRetries     int                    `json:"max_retries"`
+	LockWaitMs     int                    `json:"lock_wait_ms"`
+	OrphanAfterSec int                    `json:"orphan_after_sec"`
+	DefaultTier    string                 `json:"default_tier"`
+	Tags           []string               `json:"tags"`
+	Approved       []string               `json:"approved"`
+	Tiers          map[string]Tier        `json:"tiers"`
+	Providers      map[string]ProviderCfg `json:"providers"`
+	Prices         map[string]llm.Price   `json:"prices"`
+	PricedAt       string                 `json:"priced_at"`
+}
+
+// Load strictly decodes and validates a config file.
+func Load(path string) (Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	var c Config
+	if err := dec.Decode(&c); err != nil {
+		return Config{}, fmt.Errorf("config %s: %w", path, err)
+	}
+	if err := c.Validate(); err != nil {
+		return Config{}, fmt.Errorf("config %s: %w", path, err)
+	}
+	return c, nil
+}
+
+// Validate rejects a config that could not be enforced: a non-positive cap or
+// timeout, a default tier that does not exist, duplicate or empty tags, an
+// approved entry that is not a tag, a tier on an unknown provider, or a tier
+// whose model has no price. Every one of these fails closed rather than
+// silently degrading.
+func (c Config) Validate() error {
+	if c.CapUSD <= 0 {
+		return fmt.Errorf("cap_usd must be > 0")
+	}
+	if c.CallTimeoutSec <= 0 || c.LockWaitMs <= 0 || c.OrphanAfterSec <= 0 || c.MaxRetries < 0 {
+		return fmt.Errorf("call_timeout_sec, lock_wait_ms, orphan_after_sec must be > 0 and max_retries >= 0")
+	}
+	if _, ok := c.Tiers[c.DefaultTier]; !ok {
+		return fmt.Errorf("default_tier %q is not a tier", c.DefaultTier)
+	}
+	seen := map[string]bool{}
+	for _, t := range c.Tags {
+		if t == "" || seen[t] {
+			return fmt.Errorf("tags must be non-empty and unique (%q)", t)
+		}
+		seen[t] = true
+	}
+	for _, a := range c.Approved {
+		if !seen[a] {
+			return fmt.Errorf("approved tag %q is not a registered tag", a)
+		}
+	}
+	for name, t := range c.Tiers {
+		if _, ok := c.Providers[t.Provider]; !ok {
+			return fmt.Errorf("tier %q: unknown provider %q", name, t.Provider)
+		}
+		if _, ok := c.Prices[t.Model]; !ok {
+			return fmt.Errorf("tier %q: model %q has no price", name, t.Model)
+		}
+	}
+	return nil
+}
+
+// StateDir is $AGENT_LAB_STATE_DIR or ~/.local/state/agent-lab.
+func (c Config) StateDir() string {
+	if d := os.Getenv("AGENT_LAB_STATE_DIR"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "state", "agent-lab")
+}
+
+// Tier returns the named tier; the empty name means the default tier.
+func (c Config) Tier(name string) (Tier, error) {
+	if name == "" {
+		name = c.DefaultTier
+	}
+	t, ok := c.Tiers[name]
+	if !ok {
+		return Tier{}, fmt.Errorf("unknown tier %q", name)
+	}
+	return t, nil
+}
+
+// TagKnown reports whether tag is a registered capability tag.
+func (c Config) TagKnown(tag string) bool {
+	for _, t := range c.Tags {
+		if t == tag {
+			return true
+		}
+	}
+	return false
+}
+
+// TagApproved reports whether tag may use a tier that requires approval.
+func (c Config) TagApproved(tag string) bool {
+	for _, t := range c.Approved {
+		if t == tag {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,25 @@
+{
+ "cap_usd": 50,
+ "call_timeout_sec": 120,
+ "max_retries": 3,
+ "lock_wait_ms": 3000,
+ "orphan_after_sec": 180,
+ "default_tier": "cheap",
+ "tags": ["eval", "om-judge", "debate", "router", "memory"],
+ "approved": [],
+ "tiers": {
+  "cheap":  {"provider": "deepseek", "model": "deepseek-v4-flash"},
+  "judge":  {"provider": "deepseek", "model": "deepseek-v4-pro"},
+  "strong": {"provider": "claude", "model": "claude-sonnet-5-5", "requires_approval": true}
+ },
+ "providers": {
+  "deepseek": {"base_url": "https://api.deepseek.com/anthropic", "key_file": "~/.config/gt/deepseek.env", "key_var": "DEEPSEEK_API_KEY"},
+  "claude": {"base_url": "", "key_file": "", "key_var": ""}
+ },
+ "prices": {
+  "deepseek-v4-flash": {"in_per_m": 0.30, "out_per_m": 1.20},
+  "deepseek-v4-pro": {"in_per_m": 1.32, "out_per_m": 3.96},
+  "claude-sonnet-5-5": {"in_per_m": 3.0, "out_per_m": 15.0}
+ },
+ "priced_at": "2026-10-10"
+}
