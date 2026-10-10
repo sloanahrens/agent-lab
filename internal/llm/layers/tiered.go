@@ -10,9 +10,11 @@ import (
 	"github.com/sloanahrens/agent-lab/internal/llm/config"
 )
 
-// Tiered rejects unregistered tags and stamps the provider, model and
-// approval requirement of the requested tier (default when empty). Anything
-// a caller put in those fields is overwritten.
+// Tiered rejects unregistered tags, stamps the provider, model and approval
+// requirement of the requested tier (default when empty), and fills a zero
+// MaxTokens from the config's default. Anything a caller put in the stamped
+// fields is overwritten; a negative MaxTokens is left alone for the cap layer
+// to reject.
 type Tiered struct {
 	Next llm.Provider
 	Cfg  config.Config
@@ -27,5 +29,8 @@ func (t Tiered) Complete(ctx context.Context, req llm.Request) (llm.Response, er
 		return llm.Response{}, err
 	}
 	req.Provider, req.Model, req.NeedsApproval = tier.Provider, tier.Model, tier.RequiresApproval
+	if req.MaxTokens == 0 {
+		req.MaxTokens = t.Cfg.DefaultMaxTokens
+	}
 	return t.Next.Complete(ctx, req)
 }

@@ -12,9 +12,10 @@ import (
 
 func testCfg() config.Config {
 	return config.Config{
-		DefaultTier: "cheap",
-		Tags:        []string{"eval", "om-judge"},
-		Approved:    []string{"om-judge"},
+		DefaultTier:      "cheap",
+		DefaultMaxTokens: 2048,
+		Tags:             []string{"eval", "om-judge"},
+		Approved:         []string{"om-judge"},
 		Tiers: map[string]config.Tier{
 			"cheap": {Provider: "deepseek", Model: "flash"},
 			"gated": {Provider: "claude", Model: "sonnet", RequiresApproval: true},
@@ -47,6 +48,30 @@ func TestTieredStampsDefaultAndNamedTier(t *testing.T) {
 func TestTieredUnknownTierFails(t *testing.T) {
 	if _, err := (Tiered{Next: &stub.Stub{}, Cfg: testCfg()}).Complete(context.Background(), llm.Request{Tag: "eval", Tier: "zzz"}); err == nil {
 		t.Fatal("want error")
+	}
+}
+
+func TestTieredFillsDefaultMaxTokens(t *testing.T) {
+	s := &stub.Stub{}
+	tl := Tiered{Next: s, Cfg: testCfg()}
+	for _, req := range []llm.Request{
+		{Tag: "eval"},                // zero: take the config default
+		{Tag: "eval", MaxTokens: 64}, // explicit: kept
+		{Tag: "eval", MaxTokens: -5}, // negative: passed through to be rejected
+	} {
+		if _, err := tl.Complete(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := s.Calls()
+	if c[0].MaxTokens != 2048 {
+		t.Fatalf("zero MaxTokens must become the config default: %+v", c[0])
+	}
+	if c[1].MaxTokens != 64 {
+		t.Fatalf("explicit MaxTokens must be kept: %+v", c[1])
+	}
+	if c[2].MaxTokens != -5 {
+		t.Fatalf("negative MaxTokens must pass through for the cap layer: %+v", c[2])
 	}
 }
 

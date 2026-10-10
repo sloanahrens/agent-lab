@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/sloanahrens/agent-lab/internal/llm"
@@ -22,6 +23,11 @@ type Options struct {
 // to MaxRepairs times. Errors from the provider (cap, approval, tag,
 // transport) end the loop at once. Failing closed: it never returns a value
 // with a nil error unless parse succeeded.
+//
+// A reply cut off at max_tokens with no text at all is not a validation
+// failure, so it ends the loop at once with ErrTruncated: retrying or
+// repairing it would pay again for the same truncation. Truncated text that
+// does exist is treated as any other text and still goes to parse.
 func Complete[T any](ctx context.Context, p llm.Provider, req llm.Request,
 	parse func(text string) (T, error), opts Options) (T, llm.Response, error) {
 
@@ -50,6 +56,10 @@ func Complete[T any](ctx context.Context, p llm.Provider, req llm.Request,
 		total.CostUSD += resp.CostUSD
 		total.Model, total.Text = resp.Model, resp.Text
 		total.Attempts++
+		if resp.Truncated() && strings.TrimSpace(resp.Text) == "" {
+			return zero, total, fmt.Errorf("%w (attempt %d: in %d, out %d, cost $%.6f)",
+				llm.ErrTruncated, total.Attempts, total.InTokens, total.OutTokens, total.CostUSD)
+		}
 		v, perr := parse(resp.Text)
 		if perr == nil {
 			return v, total, nil

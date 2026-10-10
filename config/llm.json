@@ -4,6 +4,7 @@
  "max_retries": 3,
  "lock_wait_ms": 3000,
  "orphan_after_sec": 180,
+ "default_max_tokens": 2048,
  "default_tier": "cheap",
  "tags": ["eval", "om-judge", "debate", "router", "memory"],
  "approved": [],

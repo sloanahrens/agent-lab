@@ -43,6 +43,11 @@ type Config struct {
 	Providers      map[string]ProviderCfg `json:"providers"`
 	Prices         map[string]llm.Price   `json:"prices"`
 	PricedAt       string                 `json:"priced_at"`
+
+	// DefaultMaxTokens is the output budget a request gets when it asks for
+	// none. Thinking is on by default, so this must cover thinking plus the
+	// answer; a request that sets MaxTokens keeps its own value.
+	DefaultMaxTokens int `json:"default_max_tokens"`
 }
 
 // Load strictly decodes and validates a config file.
@@ -64,16 +69,19 @@ func Load(path string) (Config, error) {
 }
 
 // Validate rejects a config that could not be enforced: a cap or price that is
-// negative or non-finite, a non-positive cap or timeout, a default tier that
-// does not exist, duplicate or empty tags, an approved entry that is not a
-// tag, a tier on an unknown provider, or a tier whose model has no price.
-// Every one of these fails closed rather than silently degrading.
+// negative or non-finite, a non-positive cap, timeout or default_max_tokens, a
+// default tier that does not exist, duplicate or empty tags, an approved entry
+// that is not a tag, a tier on an unknown provider, or a tier whose model has
+// no price. Every one of these fails closed rather than silently degrading.
 func (c Config) Validate() error {
 	if math.IsNaN(c.CapUSD) || math.IsInf(c.CapUSD, 0) || c.CapUSD <= 0 {
 		return fmt.Errorf("cap_usd must be finite and > 0, got %v", c.CapUSD)
 	}
 	if c.CallTimeoutSec <= 0 || c.LockWaitMs <= 0 || c.OrphanAfterSec <= 0 || c.MaxRetries < 0 {
 		return fmt.Errorf("call_timeout_sec, lock_wait_ms, orphan_after_sec must be > 0 and max_retries >= 0")
+	}
+	if c.DefaultMaxTokens <= 0 {
+		return fmt.Errorf("default_max_tokens must be > 0, got %d", c.DefaultMaxTokens)
 	}
 	if _, ok := c.Tiers[c.DefaultTier]; !ok {
 		return fmt.Errorf("default_tier %q is not a tier", c.DefaultTier)
