@@ -1,0 +1,99 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const good = `{
+ "cap_usd": 50, "call_timeout_sec": 120, "max_retries": 3,
+ "lock_wait_ms": 3000, "orphan_after_sec": 180,
+ "default_tier": "cheap",
+ "tags": ["om-judge", "eval"],
+ "approved": ["om-judge"],
+ "tiers": {
+  "cheap":  {"provider": "deepseek", "model": "deepseek-v4-flash"},
+  "judge":  {"provider": "deepseek", "model": "deepseek-v4-pro"},
+  "strong": {"provider": "claude", "model": "claude-sonnet-5-5", "requires_approval": true}
+ },
+ "providers": {
+  "deepseek": {"base_url": "https://api.deepseek.com/anthropic", "key_file": "~/.config/gt/deepseek.env", "key_var": "DEEPSEEK_API_KEY"},
+  "claude": {"base_url": "", "key_file": "", "key_var": ""}
+ },
+ "prices": {
+  "deepseek-v4-flash": {"in_per_m": 0.30, "out_per_m": 1.20},
+  "deepseek-v4-pro": {"in_per_m": 1.32, "out_per_m": 3.96},
+  "claude-sonnet-5-5": {"in_per_m": 3.0, "out_per_m": 15.0}
+ },
+ "priced_at": "2026-10-10"
+}`
+
+func write(t *testing.T, s string) string {
+	p := filepath.Join(t.TempDir(), "llm.json")
+	if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestLoadGood(t *testing.T) {
+	c, err := Load(write(t, good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.CapUSD != 50 || !c.TagKnown("eval") || c.TagKnown("nope") || !c.TagApproved("om-judge") || c.TagApproved("eval") {
+		t.Fatalf("bad config: %+v", c)
+	}
+	tier, err := c.Tier("")
+	if err != nil || tier.Model != "deepseek-v4-flash" {
+		t.Fatalf("default tier = %+v, %v", tier, err)
+	}
+	if _, err := c.Tier("bogus"); err == nil {
+		t.Fatal("unknown tier must fail")
+	}
+}
+
+func TestLoadRejects(t *testing.T) {
+	cases := map[string]string{
+		"unknown field":      strings.Replace(good, `"cap_usd": 50,`, `"cap_usd": 50, "surprise": 1,`, 1),
+		"zero cap":           strings.Replace(good, `"cap_usd": 50`, `"cap_usd": 0`, 1),
+		"no price for model": strings.Replace(good, `"deepseek-v4-pro": {"in_per_m": 1.32, "out_per_m": 3.96},`, ``, 1),
+		"approved not a tag": strings.Replace(good, `"approved": ["om-judge"]`, `"approved": ["ghost"]`, 1),
+		"default tier gone":  strings.Replace(good, `"default_tier": "cheap"`, `"default_tier": "zzz"`, 1),
+		"tier bad provider":  strings.Replace(good, `"provider": "claude"`, `"provider": "ghost"`, 1),
+	}
+	for name, s := range cases {
+		if _, err := Load(write(t, s)); err == nil {
+			t.Errorf("%s: want error", name)
+		}
+	}
+}
+
+func TestStateDirEnvOverride(t *testing.T) {
+	t.Setenv("AGENT_LAB_STATE_DIR", "/x/y")
+	if got := (Config{}).StateDir(); got != "/x/y" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// TestRepoConfigLoads is the acceptance check for the shipped config file: it
+// must strict-decode and validate as-is.
+func TestRepoConfigLoads(t *testing.T) {
+	c, err := Load(filepath.Join("..", "..", "..", "config", "llm.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DefaultTier != "cheap" {
+		t.Fatalf("default tier = %q, want cheap", c.DefaultTier)
+	}
+	if len(c.Approved) != 0 {
+		t.Fatalf("approved = %v, want empty", c.Approved)
+	}
+	for _, tag := range []string{"eval", "om-judge", "debate", "router", "memory"} {
+		if !c.TagKnown(tag) {
+			t.Errorf("tag %q not registered", tag)
+		}
+	}
+}
