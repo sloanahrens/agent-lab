@@ -1,0 +1,62 @@
+// Command agent-lab is the operator surface for the provider wrapper. Its one
+// subcommand, `ledger reconcile`, is a monthly price sanity check: it compares
+// the wrapper's ledger total with account-wide DeepSeek spend and fails when
+// the ledger claims more than the account spent. It never edits the ledger.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/sloanahrens/agent-lab/internal/llm/config"
+	"github.com/sloanahrens/agent-lab/internal/llm/ledger"
+)
+
+func main() { os.Exit(run(os.Args[1:], time.Now())) }
+
+// run dispatches a subcommand and returns the process exit code: 0 on success,
+// 1 when the ledger overcounts, 2 on any error.
+func run(args []string, now time.Time) int {
+	if len(args) < 2 || args[0] != "ledger" || args[1] != "reconcile" {
+		fmt.Fprintln(os.Stderr, "usage: agent-lab ledger reconcile [--config PATH] [--observed-usd N]")
+		return 2
+	}
+	fs := flag.NewFlagSet("ledger reconcile", flag.ContinueOnError)
+	cfgPath := fs.String("config", configPath(), "config file (default $AGENT_LAB_CONFIG or config/llm.json)")
+	observed := fs.Float64("observed-usd", -1, "observed account-wide spend (default: ask deepseek-spend.py)")
+	if err := fs.Parse(args[2:]); err != nil {
+		return 2
+	}
+
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "agent-lab:", err)
+		return 2
+	}
+	t, err := ledger.Open(cfg.StateDir(), time.Duration(cfg.LockWaitMs)*time.Millisecond).MonthTotal(now)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "agent-lab:", err)
+		return 2
+	}
+
+	obs := *observed
+	if obs < 0 {
+		if obs, err = observedSpend(now); err != nil {
+			fmt.Fprintln(os.Stderr, "agent-lab:", err)
+			return 2
+		}
+	}
+
+	rep, ok := reconcile(t.USD, obs, reconcileTolerance)
+	fmt.Println(rep)
+	// Total.Open is the month's open reserves. The ledger exposes no per-line
+	// timestamps through MonthTotal, so this reports the count against the
+	// configured orphan threshold rather than age-filtering it.
+	fmt.Printf("open reserves %d   orphan_after_sec %d\n", t.Open, cfg.OrphanAfterSec)
+	if !ok {
+		return 1
+	}
+	return 0
+}
