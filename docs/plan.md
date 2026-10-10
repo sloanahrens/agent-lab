@@ -31,7 +31,7 @@
 | Retries | 3 retries (4 attempts), backoff base 500 ms doubling to a max of 8 s, full jitter |
 | Lock wait | 3 s, then `ErrLedgerBusy` |
 | Orphan window | 180 s (call timeout + 60 s). Used only to flag stale reserves in `reconcile`; they still count at worst case. |
-| Worst-case input estimate | `ceil(total UTF-8 bytes of system + messages / 3)` tokens (overestimate) |
+| Worst-case input estimate | `total UTF-8 bytes of system + messages + 256` tokens, the 256 covering role markers and template overhead (overestimate; every token is at least one byte) |
 | Rubric text | In Task 11. |
 
 ## Deviations from the spec (apply to the spec in the same commit as this plan)
