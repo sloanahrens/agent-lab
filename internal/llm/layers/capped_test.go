@@ -96,3 +96,23 @@ func TestCappedTimeoutKeepsReserveOpenAtWorstCase(t *testing.T) {
 		t.Fatalf("ledger = %+v", tot)
 	}
 }
+
+func TestCappedRejectsMaxTokensBelowOne(t *testing.T) {
+	for _, n := range []int{0, -1} {
+		l := ledger.Open(t.TempDir(), time.Second)
+		s := &stub.Stub{}
+		c := Capped{Next: s, L: l, CapUSD: 50, Prices: prices}
+		r := req()
+		r.MaxTokens = n
+		if _, err := c.Complete(context.Background(), r); !errors.Is(err, llm.ErrInvalidRequest) {
+			t.Fatalf("MaxTokens %d: err = %v, want ErrInvalidRequest", n, err)
+		}
+		if len(s.Calls()) != 0 {
+			t.Fatalf("MaxTokens %d: provider was called", n)
+		}
+		tot, err := l.MonthTotal(time.Now())
+		if err != nil || tot != (ledger.Total{}) {
+			t.Fatalf("MaxTokens %d: ledger = %+v, %v", n, tot, err)
+		}
+	}
+}

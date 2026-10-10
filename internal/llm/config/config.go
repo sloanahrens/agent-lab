@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 
@@ -62,14 +63,14 @@ func Load(path string) (Config, error) {
 	return c, nil
 }
 
-// Validate rejects a config that could not be enforced: a non-positive cap or
-// timeout, a default tier that does not exist, duplicate or empty tags, an
-// approved entry that is not a tag, a tier on an unknown provider, or a tier
-// whose model has no price. Every one of these fails closed rather than
-// silently degrading.
+// Validate rejects a config that could not be enforced: a cap or price that is
+// negative or non-finite, a non-positive cap or timeout, a default tier that
+// does not exist, duplicate or empty tags, an approved entry that is not a
+// tag, a tier on an unknown provider, or a tier whose model has no price.
+// Every one of these fails closed rather than silently degrading.
 func (c Config) Validate() error {
-	if c.CapUSD <= 0 {
-		return fmt.Errorf("cap_usd must be > 0")
+	if math.IsNaN(c.CapUSD) || math.IsInf(c.CapUSD, 0) || c.CapUSD <= 0 {
+		return fmt.Errorf("cap_usd must be finite and > 0, got %v", c.CapUSD)
 	}
 	if c.CallTimeoutSec <= 0 || c.LockWaitMs <= 0 || c.OrphanAfterSec <= 0 || c.MaxRetries < 0 {
 		return fmt.Errorf("call_timeout_sec, lock_wait_ms, orphan_after_sec must be > 0 and max_retries >= 0")
@@ -87,6 +88,12 @@ func (c Config) Validate() error {
 	for _, a := range c.Approved {
 		if !seen[a] {
 			return fmt.Errorf("approved tag %q is not a registered tag", a)
+		}
+	}
+	for model, p := range c.Prices {
+		if math.IsNaN(p.InPerM) || math.IsInf(p.InPerM, 0) || p.InPerM < 0 ||
+			math.IsNaN(p.OutPerM) || math.IsInf(p.OutPerM, 0) || p.OutPerM < 0 {
+			return fmt.Errorf("price for %q must be finite and >= 0, got in_per_m %v out_per_m %v", model, p.InPerM, p.OutPerM)
 		}
 	}
 	for name, t := range c.Tiers {

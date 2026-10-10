@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -99,8 +100,16 @@ func (l *Ledger) append(file string, ln line) error {
 	return err
 }
 
-// sum reads file. A missing file is zero spend. Any line that does not parse
-// fails closed with ErrLedgerCorrupt.
+// badUSD reports whether v cannot be a spend amount: NaN, an infinity, or
+// negative. A negative amount in a ledger line would lower the month total, so
+// it is treated exactly like an unparseable one.
+func badUSD(v float64) bool {
+	return math.IsNaN(v) || math.IsInf(v, 0) || v < 0
+}
+
+// sum reads file. A missing file is zero spend. Any line that does not parse,
+// or that carries a negative or non-finite usd, fails closed with
+// ErrLedgerCorrupt.
 func sum(file string) (Total, error) {
 	f, err := os.Open(file)
 	if os.IsNotExist(err) {
@@ -118,7 +127,7 @@ func sum(file string) (Total, error) {
 	for sc.Scan() {
 		n++
 		var ln line
-		if err := json.Unmarshal(sc.Bytes(), &ln); err != nil || ln.ID == "" || (ln.Kind != "reserve" && ln.Kind != "settle") {
+		if err := json.Unmarshal(sc.Bytes(), &ln); err != nil || ln.ID == "" || (ln.Kind != "reserve" && ln.Kind != "settle") || badUSD(ln.USD) {
 			return Total{}, fmt.Errorf("%w: %s line %d", llm.ErrLedgerCorrupt, file, n)
 		}
 		if ln.Kind == "reserve" {
@@ -156,6 +165,12 @@ func newID() string {
 // Reserve atomically checks the month's total plus worstUSD against capUSD
 // and, if it fits, appends a reserve line while still holding the lock.
 func (l *Ledger) Reserve(tag, model string, worstUSD, capUSD float64) (Reservation, error) {
+	if badUSD(worstUSD) {
+		return Reservation{}, fmt.Errorf("%w: worst case %v", llm.ErrInvalidRequest, worstUSD)
+	}
+	if math.IsNaN(capUSD) || math.IsInf(capUSD, 0) || capUSD <= 0 {
+		return Reservation{}, fmt.Errorf("%w: cap %v", llm.ErrInvalidRequest, capUSD)
+	}
 	file := l.file(l.now())
 	unlock, err := l.lock(file)
 	if err != nil {
@@ -175,8 +190,12 @@ func (l *Ledger) Reserve(tag, model string, worstUSD, capUSD float64) (Reservati
 }
 
 // Settle records the actual cost for a reservation (usd 0 and unbilled for a
-// call that was not billed).
+// call that was not billed). A negative or non-finite cost, or a negative
+// token count, is refused before anything is written.
 func (l *Ledger) Settle(r Reservation, in, out int, usd float64, unbilled bool) error {
+	if badUSD(usd) || in < 0 || out < 0 {
+		return fmt.Errorf("%w: settle in %d out %d usd %v", llm.ErrInvalidRequest, in, out, usd)
+	}
 	unlock, err := l.lock(r.File)
 	if err != nil {
 		return err

@@ -1,10 +1,13 @@
 package config
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sloanahrens/agent-lab/internal/llm"
 )
 
 const good = `{
@@ -108,5 +111,50 @@ func TestRepoConfigLoads(t *testing.T) {
 		if !c.TagKnown(tag) {
 			t.Errorf("tag %q not registered", tag)
 		}
+	}
+}
+
+func TestValidateRejectsBadNumbers(t *testing.T) {
+	load := func(t *testing.T) Config {
+		c, err := Load(write(t, good))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	cases := map[string]func(*Config){
+		"negative cap": func(c *Config) { c.CapUSD = -1 },
+		"NaN cap":      func(c *Config) { c.CapUSD = math.NaN() },
+		"infinite cap": func(c *Config) { c.CapUSD = math.Inf(1) },
+		"negative in price": func(c *Config) {
+			c.Prices["deepseek-v4-flash"] = llm.Price{InPerM: -0.30, OutPerM: 1.20}
+		},
+		"negative out price": func(c *Config) {
+			c.Prices["deepseek-v4-pro"] = llm.Price{InPerM: 1.32, OutPerM: -3.96}
+		},
+		"NaN out price": func(c *Config) {
+			c.Prices["claude-sonnet-5-5"] = llm.Price{InPerM: 3.0, OutPerM: math.NaN()}
+		},
+		"infinite in price": func(c *Config) {
+			c.Prices["deepseek-v4-flash"] = llm.Price{InPerM: math.Inf(1), OutPerM: 1.20}
+		},
+	}
+	for name, mutate := range cases {
+		c := load(t)
+		mutate(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s: want error", name)
+		}
+	}
+}
+
+func TestValidateAllowsZeroPrice(t *testing.T) {
+	c, err := Load(write(t, good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Prices["deepseek-v4-flash"] = llm.Price{}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("a zero price is finite and >= 0, so it must validate: %v", err)
 	}
 }
