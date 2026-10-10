@@ -54,6 +54,13 @@ func (p *provider) Complete(ctx context.Context, req llm.Request) (llm.Response,
 	if req.System != "" {
 		params.System = []sdk.TextBlockParam{{Text: req.System}}
 	}
+	if req.DisableThinking {
+		// Send the disabled config explicitly. Leaving the field unset leaves
+		// the endpoint's own default in place, which for this model is
+		// thinking on.
+		disabled := sdk.NewThinkingConfigDisabledParam()
+		params.Thinking = sdk.ThinkingConfigParamUnion{OfDisabled: &disabled}
+	}
 	for _, m := range req.Messages {
 		switch m.Role {
 		case "user":
@@ -72,6 +79,8 @@ func (p *provider) Complete(ctx context.Context, req llm.Request) (llm.Response,
 		}
 		return llm.Response{}, &llm.TransportError{Status: 0, Err: err}
 	}
+	// Only text blocks are the reply: a thinking block is the model's
+	// scratchpad and must never reach the caller as output.
 	var text string
 	for _, b := range msg.Content {
 		if b.Type == "text" {
@@ -79,9 +88,10 @@ func (p *provider) Complete(ctx context.Context, req llm.Request) (llm.Response,
 		}
 	}
 	return llm.Response{
-		Text:      text,
-		InTokens:  int(msg.Usage.InputTokens),
-		OutTokens: int(msg.Usage.OutputTokens),
-		Model:     req.Model,
+		Text:       text,
+		InTokens:   int(msg.Usage.InputTokens),
+		OutTokens:  int(msg.Usage.OutputTokens),
+		Model:      req.Model,
+		StopReason: string(msg.StopReason),
 	}, nil
 }

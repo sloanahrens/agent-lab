@@ -22,6 +22,19 @@ func TestTransportErrorRetryable(t *testing.T) {
 	}
 }
 
+func TestTruncated(t *testing.T) {
+	if !(Response{StopReason: "max_tokens"}).Truncated() {
+		t.Error("max_tokens must read as truncated")
+	}
+	// A missing stop reason (a fake, or a provider that did not report one) is
+	// not truncation: only the API's own max_tokens is.
+	for _, s := range []string{"end_turn", "", "stop_sequence", "tool_use"} {
+		if (Response{StopReason: s}).Truncated() {
+			t.Errorf("%q must not read as truncated", s)
+		}
+	}
+}
+
 type fixed struct{ text string }
 
 func (f fixed) Complete(context.Context, Request) (Response, error) {

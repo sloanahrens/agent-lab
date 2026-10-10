@@ -19,6 +19,11 @@ type Request struct {
 	Messages  []Message `json:"messages"`
 	MaxTokens int       `json:"max_tokens"`
 
+	// DisableThinking turns the model's thinking off for this call. The zero
+	// value leaves thinking on, which is the model's native default; a caller
+	// opts out only when it needs the whole output budget for text.
+	DisableThinking bool `json:"disable_thinking,omitempty"`
+
 	Provider      string `json:"-"`
 	Model         string `json:"-"`
 	NeedsApproval bool   `json:"-"`
@@ -33,7 +38,15 @@ type Response struct {
 	CostUSD   float64
 	Model     string
 	Attempts  int
+	// StopReason is why the model stopped, as the API reported it (for
+	// example "end_turn" or "max_tokens"). Empty means no reason was
+	// reported, which is not the same as a normal stop.
+	StopReason string
 }
+
+// Truncated reports whether the model ran out of output budget rather than
+// finishing its reply.
+func (r Response) Truncated() bool { return r.StopReason == "max_tokens" }
 
 // Provider is a model API backend. "backend" in this repo's vocabulary is
 // om's CLI-agent spawner, a different layer.

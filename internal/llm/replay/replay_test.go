@@ -36,6 +36,36 @@ func TestKeyStableAndSensitive(t *testing.T) {
 	}
 }
 
+func TestDisableThinkingChangesKey(t *testing.T) {
+	on, off := req("x"), req("x")
+	off.DisableThinking = true
+	if Key(on) == Key(off) {
+		t.Fatal("thinking on and thinking off must not share a fixture")
+	}
+}
+
+func TestStopReasonRoundTrips(t *testing.T) {
+	dir := t.TempDir()
+	inner := &stub.Stub{Reply: func(llm.Request) (llm.Response, error) {
+		return llm.Response{OutTokens: 16, StopReason: "max_tokens", Model: "flash"}, nil
+	}}
+	rec, err := NewRecorder(dir, inner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.Complete(context.Background(), req("x")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, Key(req("x"))+".json"))
+	if err != nil || !strings.Contains(string(b), `"stop_reason": "max_tokens"`) {
+		t.Fatalf("fixture = %s, %v", b, err)
+	}
+	got, err := NewReplayer(dir).Complete(context.Background(), req("x"))
+	if err != nil || got.StopReason != "max_tokens" || !got.Truncated() {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
 func TestRecordThenReplay(t *testing.T) {
 	dir := t.TempDir()
 	inner := &stub.Stub{Reply: func(llm.Request) (llm.Response, error) {

@@ -3,8 +3,10 @@ package anthropic
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -37,6 +39,91 @@ func TestCompleteMapsRequestAndUsage(t *testing.T) {
 	}
 	if gotAuth != "sk-test" || gotPath != "/v1/messages" {
 		t.Fatalf("auth=%q path=%q", gotAuth, gotPath)
+	}
+}
+
+// captureServer runs one request against a stub endpoint and returns the
+// request body the provider sent.
+func captureServer(t *testing.T, respBody string) (*httptest.Server, *[]byte) {
+	t.Helper()
+	body := new([]byte)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("reading request body: %v", err)
+		}
+		*body = b
+		w.Header().Set("content-type", "application/json")
+		w.Write([]byte(respBody))
+	}))
+	return srv, body
+}
+
+func TestThinkingDisabledObjectSentOnlyWhenAsked(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		off  bool
+	}{
+		{"default", false},
+		{"disabled", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, body := captureServer(t, okBody)
+			defer srv.Close()
+			if _, err := NewWithKey(srv.URL, "k").Complete(context.Background(), llm.Request{
+				Model: "m", MaxTokens: 5, DisableThinking: tc.off,
+				Messages: []llm.Message{{Role: "user", Text: "x"}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			got := string(*body)
+			if tc.off && !strings.Contains(got, `"thinking":{"type":"disabled"}`) {
+				t.Errorf("DisableThinking set: body = %s", got)
+			}
+			if !tc.off && strings.Contains(got, `"thinking"`) {
+				t.Errorf("DisableThinking unset: the endpoint default must apply, body = %s", got)
+			}
+		})
+	}
+}
+
+func TestThinkingBlocksAreNotText(t *testing.T) {
+	const body = `{"id":"m1","type":"message","role":"assistant","model":"m",
+	 "content":[{"type":"thinking","thinking":"hmm","signature":"sig"},{"type":"text","text":"answer"}],
+	 "stop_reason":"end_turn","usage":{"input_tokens":9,"output_tokens":7}}`
+	srv, _ := captureServer(t, body)
+	defer srv.Close()
+	resp, err := NewWithKey(srv.URL, "k").Complete(context.Background(), llm.Request{
+		Model: "m", MaxTokens: 5, Messages: []llm.Message{{Role: "user", Text: "x"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Text != "answer" {
+		t.Errorf("text = %q, want only the text block", resp.Text)
+	}
+	if resp.StopReason != "end_turn" || resp.Truncated() {
+		t.Errorf("stop reason = %q", resp.StopReason)
+	}
+}
+
+func TestThinkingOnlyMaxTokensReplyIsEmptyAndTruncated(t *testing.T) {
+	const body = `{"id":"m1","type":"message","role":"assistant","model":"m",
+	 "content":[{"type":"thinking","thinking":"hmm","signature":"sig"}],
+	 "stop_reason":"max_tokens","usage":{"input_tokens":9,"output_tokens":16}}`
+	srv, _ := captureServer(t, body)
+	defer srv.Close()
+	resp, err := NewWithKey(srv.URL, "k").Complete(context.Background(), llm.Request{
+		Model: "m", MaxTokens: 16, Messages: []llm.Message{{Role: "user", Text: "x"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Text != "" {
+		t.Errorf("text = %q, want empty", resp.Text)
+	}
+	if resp.StopReason != "max_tokens" || !resp.Truncated() {
+		t.Errorf("stop reason = %q, truncated = %v", resp.StopReason, resp.Truncated())
 	}
 }
 
