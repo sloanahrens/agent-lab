@@ -1,0 +1,32 @@
+{
+  "threshold": 0.6,
+  "depth": "standard",
+  "timeout": 300,
+  "rubric": [
+    {
+      "name": "correctness",
+      "weight": 3,
+      "guidance": "Logic errors, unhandled edge cases and broken invariants outrank all else. The monthly cap must never be exceeded: a path that calls a model without a reserve, settles without a matching reserve, or swallows a ledger error is a correctness bug."
+    },
+    {
+      "name": "fail-closed",
+      "weight": 3,
+      "guidance": "Unknown tag, unknown model, unreadable key, corrupt ledger line, missing fixture and unparseable model output must each return an error. Never a zero value with nil error, a default, a best-effort parse, or a silent fallback to another model."
+    },
+    {
+      "name": "secrets-and-approvals",
+      "weight": 3,
+      "guidance": "Only internal/llm/config reads the API key and only internal/llm/anthropic imports the SDK. The key must never appear in logs, errors, fixtures or test output. The approved-tag list and the Claude tier are changed only deliberately; flag any change to config approvals or to the Approved layer as major."
+    },
+    {
+      "name": "no-network-in-tests",
+      "weight": 2,
+      "guidance": "Unit tests make no network calls; tests that need a model use the stub or recorded fixtures. Every LLM call in the repo goes through the wrapper (stack.New), never the SDK directly. Live tests carry the `live` build tag and are never part of the gate."
+    },
+    {
+      "name": "contract-stability",
+      "weight": 2,
+      "guidance": "The Provider interface, Request/Response shapes, the config schema, the ledger line format (v1) and the fixture format are contracts for later specs (router, eval harness, tracing). Flag any change that could break a consumer or invalidate recorded fixtures."
+    }
+  ]
+}
