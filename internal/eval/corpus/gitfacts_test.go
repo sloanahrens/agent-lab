@@ -3,6 +3,7 @@ package corpus
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,7 +27,7 @@ func TestChangedGoFiles(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
-	if line := f.Calls()[0].Line(); line != "git -C /r diff --numstat base landed" {
+	if line := f.Calls()[0].Line(); line != "git -C /r diff --numstat --no-renames base landed" {
 		t.Fatalf("cmd: %s", line)
 	}
 }
@@ -61,8 +62,40 @@ func TestAddedRanges(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
-	if line := f.Calls()[0].Line(); line != "git -C /r diff -U0 base landed -- a.go" {
+	if line := f.Calls()[0].Line(); line != "git -C /r diff -U0 --no-renames base landed -- a.go" {
 		t.Fatalf("cmd: %s", line)
+	}
+}
+
+// A rename must reach us as a delete plus an add: with renames on, numstat
+// prints "internal/{cmd => done}/x.go", which is not a path git show accepts.
+func TestGitDiffCallsDisableRenames(t *testing.T) {
+	f := &execx.Fake{Handler: func(c execx.Call) (execx.Output, error) {
+		if slices.Contains(c.Args, "--no-renames") {
+			return execx.Output{}, nil
+		}
+		return execx.Output{Exit: 1, Stderr: []byte("missing --no-renames: " + c.Line())}, nil
+	}}
+	if _, err := ChangedGoFiles(context.Background(), f, "/r", "b", "l"); err != nil {
+		t.Fatalf("ChangedGoFiles: %v", err)
+	}
+	if _, err := AddedRanges(context.Background(), f, "/r", "b", "l", "a.go"); err != nil {
+		t.Fatalf("AddedRanges: %v", err)
+	}
+	if n := len(f.Calls()); n != 2 {
+		t.Fatalf("want 2 git calls, got %d", n)
+	}
+}
+
+func TestChangedGoFilesDeletedAndAddedPair(t *testing.T) {
+	f := fakeOut("0\t5\tinternal/x/gone.go\n12\t0\tinternal/y/new.go\n")
+	got, err := ChangedGoFiles(context.Background(), f, "/r", "base", "landed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []FileStat{{"internal/x/gone.go", 0}, {"internal/y/new.go", 12}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
 	}
 }
 

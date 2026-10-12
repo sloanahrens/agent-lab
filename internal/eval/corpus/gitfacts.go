@@ -29,9 +29,10 @@ func gitOut(ctx context.Context, x execx.Exec, repo string, args ...string) (str
 }
 
 // ChangedGoFiles lists the .go files changed between base and landed, with
-// added-line counts. Binary files (numstat "-") are skipped.
+// added-line counts. Binary files (numstat "-") are skipped. Renames are off, so
+// a moved file is a delete plus an add and every path is a plain repo path.
 func ChangedGoFiles(ctx context.Context, x execx.Exec, repo, base, landed string) ([]FileStat, error) {
-	s, err := gitOut(ctx, x, repo, "diff", "--numstat", base, landed)
+	s, err := gitOut(ctx, x, repo, "diff", "--numstat", "--no-renames", base, landed)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +56,7 @@ var hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 // AddedRanges returns the new-file line ranges the change from base to landed
 // added to file. Pure deletions yield no range.
 func AddedRanges(ctx context.Context, x execx.Exec, repo, base, landed, file string) ([]mutate.Range, error) {
-	s, err := gitOut(ctx, x, repo, "diff", "-U0", base, landed, "--", file)
+	s, err := gitOut(ctx, x, repo, "diff", "-U0", "--no-renames", base, landed, "--", file)
 	if err != nil {
 		return nil, err
 	}
