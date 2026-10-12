@@ -1,0 +1,293 @@
+package score
+
+import (
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
+	"github.com/sloanahrens/agent-lab/internal/eval/results"
+)
+
+func near(a, b, eps float64) bool { return math.Abs(a-b) <= eps }
+
+func TestWilson(t *testing.T) {
+	r := Wilson(8, 10)
+	if r.K != 8 || r.N != 10 || !near(r.P, 0.8, 1e-9) || !near(r.Lo, 0.4902, 5e-4) || !near(r.Hi, 0.9433, 5e-4) {
+		t.Fatalf("Wilson(8,10) = %+v", r)
+	}
+	z := Wilson(0, 0)
+	if z.P != 0 || z.Lo != 0 || z.Hi != 1 {
+		t.Fatalf("Wilson(0,0) = %+v", z)
+	}
+	// 0/10: Lo clamps to 0, Hi = z^2/(n+z^2) = 3.8416/13.8416
+	r = Wilson(0, 10)
+	if r.Lo != 0 || !near(r.Hi, 0.27754, 5e-4) {
+		t.Fatalf("Wilson(0,10) = %+v", r)
+	}
+	r = Wilson(10, 10)
+	if r.Hi != 1 || !near(r.Lo, 0.72246, 5e-4) {
+		t.Fatalf("Wilson(10,10) = %+v", r)
+	}
+	// out-of-range input is clamped, never panics
+	r = Wilson(15, 10)
+	if r.K != 10 || r.P != 1 {
+		t.Fatalf("Wilson(15,10) = %+v", r)
+	}
+	r = Wilson(-3, 10)
+	if r.K != 0 || r.P != 0 {
+		t.Fatalf("Wilson(-3,10) = %+v", r)
+	}
+	if r := Wilson(1, -4); r.N != 0 || r.Hi != 1 {
+		t.Fatalf("Wilson(1,-4) = %+v", r)
+	}
+}
+
+func seeded(id, file string, line int) corpus.Case {
+	return corpus.Case{ID: id, Kind: corpus.Seeded, Verified: true, Recorded: "approve",
+		Mutation: &corpus.MutationRef{Op: "x", File: file, Line: line, Orig: "a", New: "b"}}
+}
+
+func unmod(id, recorded string) corpus.Case {
+	return corpus.Case{ID: id, Kind: corpus.Unmodified, Recorded: recorded}
+}
+
+func ok(id, arm, verdict string, wall int64, fs ...results.Finding) results.Result {
+	return results.Result{CaseID: id, Arm: arm, Status: results.StatusOK, WallMS: wall,
+		Verdict: results.Verdict{Score: 0.5, Verdict: verdict, Findings: fs}}
+}
+
+func fail(id, arm string) results.Result {
+	return results.Result{CaseID: id, Arm: arm, Status: results.StatusError, Err: "timeout"}
+}
+
+func find(p string, l int) results.Finding {
+	return results.Finding{ID: "f", Severity: "high", Path: p, Line: l, Title: "t"}
+}
+
+func one(t *testing.T, cases []corpus.Case, rs []results.Result, tol int) ArmSummary {
+	t.Helper()
+	s, err := Summarise(cases, rs, tol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s) != 1 {
+		t.Fatalf("want 1 summary, got %d", len(s))
+	}
+	return s[0]
+}
+
+func TestStrictVsLooseAndTolerance(t *testing.T) {
+	cases := []corpus.Case{
+		seeded("hit", "a/b.go", 10),
+		seeded("edge", "a/b.go", 10),
+		seeded("past", "a/b.go", 10),
+		seeded("pathonly", "a/b.go", 10),
+		seeded("noline", "a/b.go", 10),
+		seeded("wrongfile", "a/b.go", 10),
+		seeded("norm", "a/b.go", 10),
+	}
+	rs := []results.Result{
+		ok("hit", "s", "request_changes", 1, find("a/b.go", 10)),
+		ok("edge", "s", "request_changes", 1, find("a/b.go", 13)),
+		ok("past", "s", "request_changes", 1, find("a/b.go", 14)),
+		ok("pathonly", "s", "request_changes", 1, find("a/b.go", 90)),
+		ok("noline", "s", "request_changes", 1, find("a/b.go", 0)),
+		ok("wrongfile", "s", "request_changes", 1, find("a/c.go", 10)),
+		ok("norm", "s", "request_changes", 1, find("./a//b.go", 9)),
+	}
+	a := one(t, cases, rs, 3)
+	if a.Seeded != 7 {
+		t.Fatalf("Seeded = %d", a.Seeded)
+	}
+	// strict: hit, edge(3), norm(1) = 3
+	if a.RecallStrict.K != 3 || a.RecallStrict.N != 7 {
+		t.Fatalf("strict = %+v", a.RecallStrict)
+	}
+	// loose: everything but wrongfile = 6
+	if a.RecallLoose.K != 6 || a.RecallLoose.N != 7 {
+		t.Fatalf("loose = %+v", a.RecallLoose)
+	}
+}
+
+func TestLeadingSlashNormalised(t *testing.T) {
+	cases := []corpus.Case{seeded("c", "a/b.go", 5)}
+	rs := []results.Result{ok("c", "s", "approve", 1, find("/a/b.go", 5))}
+	a := one(t, cases, rs, 0)
+	if a.RecallStrict.K != 1 {
+		t.Fatalf("strict = %+v", a.RecallStrict)
+	}
+}
+
+func TestAnyFindingCounts(t *testing.T) {
+	cases := []corpus.Case{seeded("c", "a.go", 5)}
+	rs := []results.Result{ok("c", "s", "request_changes", 1, find("z.go", 5), find("a.go", 6))}
+	a := one(t, cases, rs, 3)
+	if a.RecallStrict.K != 1 || a.RecallStrict.N != 1 {
+		t.Fatalf("strict = %+v", a.RecallStrict)
+	}
+}
+
+func TestFalseRejectAndAgreement(t *testing.T) {
+	cases := []corpus.Case{
+		unmod("u1", "approve"), unmod("u2", "approve"), unmod("u3", "request_changes"), unmod("u4", "approve"),
+		seeded("s1", "a.go", 1),
+	}
+	rs := []results.Result{
+		ok("u1", "s", "approve", 1),
+		ok("u2", "s", "request_changes", 1),
+		ok("u3", "s", "request_changes", 1),
+		fail("u4", "s"),
+		ok("s1", "s", "request_changes", 1), // a seeded reject is not a false reject
+	}
+	a := one(t, cases, rs, 3)
+	if a.Unmodified != 3 || a.Seeded != 1 || a.Errors != 1 || a.Missing != 0 {
+		t.Fatalf("counts = %+v", a)
+	}
+	if a.FalseReject.K != 2 || a.FalseReject.N != 3 {
+		t.Fatalf("false reject = %+v", a.FalseReject)
+	}
+	// agreement: u1 yes, u2 no, u3 yes
+	if a.Agreement.K != 2 || a.Agreement.N != 3 {
+		t.Fatalf("agreement = %+v", a.Agreement)
+	}
+}
+
+func TestErrorsExcludedFromDenominators(t *testing.T) {
+	cases := []corpus.Case{seeded("s1", "a.go", 1), seeded("s2", "a.go", 1)}
+	rs := []results.Result{ok("s1", "s", "approve", 1, find("a.go", 1)), fail("s2", "s")}
+	a := one(t, cases, rs, 3)
+	if a.RecallStrict.N != 1 || a.RecallLoose.N != 1 || a.Errors != 1 || a.Seeded != 1 {
+		t.Fatalf("got %+v", a)
+	}
+}
+
+func TestMissingPerArm(t *testing.T) {
+	cases := []corpus.Case{unmod("u1", "approve"), unmod("u2", "approve")}
+	rs := []results.Result{
+		ok("u1", "b", "approve", 1), ok("u2", "b", "approve", 1),
+		ok("u1", "a", "approve", 1),
+	}
+	s, err := Summarise(cases, rs, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s) != 2 || s[0].Arm != "a" || s[1].Arm != "b" {
+		t.Fatalf("order = %+v", s)
+	}
+	if s[0].Missing != 1 || s[1].Missing != 0 {
+		t.Fatalf("missing = %d, %d", s[0].Missing, s[1].Missing)
+	}
+}
+
+func TestSummariseErrors(t *testing.T) {
+	cases := []corpus.Case{unmod("u1", "approve")}
+	tests := map[string][]results.Result{
+		"unknown case": {ok("nope", "s", "approve", 1)},
+		"duplicate":    {ok("u1", "s", "approve", 1), ok("u1", "s", "request_changes", 2)},
+		"invalid":      {{CaseID: "u1", Arm: "s", Status: results.StatusOK, Verdict: results.Verdict{Verdict: "maybe"}}},
+		"error no err": {{CaseID: "u1", Arm: "s", Status: results.StatusError}},
+	}
+	for name, rs := range tests {
+		s, err := Summarise(cases, rs, 3)
+		if err == nil || s != nil {
+			t.Errorf("%s: want error and nil summaries, got %v, %v", name, s, err)
+		}
+	}
+	if _, err := Summarise(cases, nil, 3); err != nil {
+		t.Errorf("no results should not error: %v", err)
+	}
+	if _, err := Summarise(cases, nil, -1); err == nil {
+		t.Errorf("negative tolerance should error")
+	}
+}
+
+func TestSummariseRejectsBadCases(t *testing.T) {
+	noMutation := corpus.Case{ID: "s1", Kind: corpus.Seeded, Verified: true, Recorded: "approve"}
+	odd := corpus.Case{ID: "k1", Kind: corpus.Kind("odd"), Recorded: "approve"}
+	for name, c := range map[string]corpus.Case{"seeded without mutation": noMutation, "unknown kind": odd} {
+		// A failed review must not let a malformed case slip through.
+		for label, rs := range map[string][]results.Result{
+			"ok":    {ok(c.ID, "s", "approve", 1)},
+			"error": {fail(c.ID, "s")},
+			"none":  nil,
+		} {
+			if s, err := Summarise([]corpus.Case{c}, rs, 3); err == nil || s != nil {
+				t.Errorf("%s with %s result: want error and nil summaries, got %v, %v", name, label, s, err)
+			}
+		}
+	}
+}
+
+func TestMedianWall(t *testing.T) {
+	cases := []corpus.Case{unmod("a", "approve"), unmod("b", "approve"), unmod("c", "approve"), unmod("d", "approve")}
+	odd := []results.Result{ok("a", "s", "approve", 30), ok("b", "s", "approve", 10), ok("c", "s", "approve", 20), fail("d", "s")}
+	if m := one(t, cases, odd, 3).MedianWallMS; m != 20 {
+		t.Fatalf("odd median = %d", m)
+	}
+	even := []results.Result{ok("a", "s", "approve", 10), ok("b", "s", "approve", 15), ok("c", "s", "approve", 100), ok("d", "s", "approve", 1)}
+	// sorted 1,10,15,100 -> (10+15)/2 = 12
+	if m := one(t, cases, even, 3).MedianWallMS; m != 12 {
+		t.Fatalf("even median = %d", m)
+	}
+	none := []results.Result{fail("a", "s")}
+	if m := one(t, cases, none, 3).MedianWallMS; m != 0 {
+		t.Fatalf("empty median = %d", m)
+	}
+}
+
+func arm(recallK, recallN, frK, frN int) ArmSummary {
+	return ArmSummary{RecallStrict: Wilson(recallK, recallN), FalseReject: Wilson(frK, frN)}
+}
+
+func TestDefaultBar(t *testing.T) {
+	b := DefaultBar()
+	if b.RecallMargin != 0.10 || b.FalseRejectMargin != 0.05 || b.StayRecallGap != 0.20 || b.StayFalseRejectGap != 0.10 {
+		t.Fatalf("bar = %+v", b)
+	}
+}
+
+func TestDecide(t *testing.T) {
+	bar := DefaultBar()
+	tests := []struct {
+		name          string
+		sonnet, flash ArmSummary
+		want          Recommendation
+	}{
+		{"equal", arm(8, 10, 1, 20), arm(8, 10, 1, 20), Recommended},
+		{"flash better", arm(8, 10, 2, 20), arm(9, 10, 1, 20), Recommended},
+		{"recall gap exactly 10 points", arm(10, 10, 0, 20), arm(9, 10, 0, 20), Recommended},
+		{"recall gap past 10 points", arm(12, 20, 0, 20), arm(9, 20, 0, 20), Inconclusive},
+		{"recall gap exactly 20 points is not stay", arm(10, 10, 0, 20), arm(8, 10, 0, 20), Inconclusive},
+		{"recall gap past 20 points", arm(10, 20, 0, 20), arm(5, 20, 0, 20), Stay},
+		{"fr gap exactly 5 points", arm(8, 10, 0, 20), arm(8, 10, 1, 20), Recommended},
+		{"fr gap past 5 points", arm(8, 10, 0, 20), arm(8, 10, 2, 20), Inconclusive},
+		{"fr gap exactly 10 points is not stay", arm(8, 10, 0, 20), arm(8, 10, 2, 20), Inconclusive},
+		{"fr gap past 10 points", arm(8, 10, 0, 20), arm(8, 10, 3, 20), Stay},
+		{"stay beats recommend-looking recall", arm(10, 10, 0, 10), arm(10, 10, 2, 10), Stay},
+		{"sonnet no seeded", arm(0, 0, 0, 20), arm(8, 10, 0, 20), Inconclusive},
+		{"flash no unmodified", arm(8, 10, 0, 20), arm(8, 10, 0, 0), Inconclusive},
+	}
+	for _, tc := range tests {
+		if got := Decide(tc.sonnet, tc.flash, bar); got != tc.want {
+			t.Errorf("%s: got %q want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRender(t *testing.T) {
+	sums := []ArmSummary{
+		{Arm: "flash", Seeded: 10, Unmodified: 0, Errors: 2, Missing: 1, RecallStrict: Wilson(8, 10),
+			RecallLoose: Wilson(9, 10), FalseReject: Wilson(0, 0), Agreement: Wilson(0, 0), MedianWallMS: 1234},
+	}
+	out := Render(sums, Stay)
+	for _, want := range []string{
+		"flash", "80.0% (8/10, 95% CI 49.0-94.3%)", "90.0% (9/10", "n/a",
+		"1234", "Recommendation", "stay", "Known limits",
+		"one review per case per arm", "synthetic", "not known-clean", "favours the production reviewer",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("render missing %q in:\n%s", want, out)
+		}
+	}
+}

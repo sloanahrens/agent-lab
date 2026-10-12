@@ -1,0 +1,162 @@
+// Package score turns an eval's cases and per-arm results into recall,
+// false-reject and agreement rates and a recommendation. It never reads files
+// or runs om.
+package score
+
+import (
+	"fmt"
+	"path"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
+	"github.com/sloanahrens/agent-lab/internal/eval/results"
+)
+
+// ArmSummary is one arm's scores. Seeded and Unmodified count ok results by
+// case kind; Errors counts error-status results and Missing counts cases with
+// no result for the arm. Neither enters a rate's denominator.
+type ArmSummary struct {
+	Arm                                               string
+	Seeded, Unmodified                                int
+	Errors, Missing                                   int
+	RecallStrict, RecallLoose, FalseReject, Agreement Rate
+	MedianWallMS                                      int64
+}
+
+// normPath puts a repo-relative path in canonical form for comparison.
+func normPath(p string) string {
+	return strings.TrimPrefix(path.Clean(p), "/")
+}
+
+// hit reports whether some finding names the mutated file (loose) and, for
+// strict, also carries a line within tol of the mutated line.
+func hit(f []results.Finding, m *corpus.MutationRef, tol int) (strict, loose bool) {
+	file := normPath(m.File)
+	for _, x := range f {
+		if normPath(x.Path) != file {
+			continue
+		}
+		loose = true
+		d := x.Line - m.Line
+		if d < 0 {
+			d = -d
+		}
+		if x.Line > 0 && d <= tol {
+			strict = true
+		}
+	}
+	return strict, loose
+}
+
+// Summarise scores every arm present in rs, sorted by arm name. A seeded
+// case's finding counts when it is on the mutated file; strict also needs a
+// line within toleranceLines. It fails, returning no summaries, on a negative
+// tolerance, a seeded case without a mutation, a case of unknown kind, a
+// result for an unknown case, a duplicate (case, arm) or a result that does
+// not validate.
+func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]ArmSummary, error) {
+	if toleranceLines < 0 {
+		return nil, fmt.Errorf("score: negative tolerance %d", toleranceLines)
+	}
+	byID := make(map[string]corpus.Case, len(cases))
+	for _, c := range cases {
+		switch c.Kind {
+		case corpus.Seeded:
+			if c.Mutation == nil {
+				return nil, fmt.Errorf("score: seeded case %s has no mutation", c.ID)
+			}
+		case corpus.Unmodified:
+		default:
+			return nil, fmt.Errorf("score: case %s has unknown kind %q", c.ID, c.Kind)
+		}
+		byID[c.ID] = c
+	}
+	type acc struct {
+		sum                        ArmSummary
+		sk, sn, ln, fk, fn, ak, an int
+		walls                      []int64
+		seen                       map[string]bool
+	}
+	arms := map[string]*acc{}
+	for _, r := range rs {
+		if err := r.Validate(); err != nil {
+			return nil, fmt.Errorf("score: case %s arm %s: %w", r.CaseID, r.Arm, err)
+		}
+		c, known := byID[r.CaseID]
+		if !known {
+			return nil, fmt.Errorf("score: result for unknown case %q (arm %s)", r.CaseID, r.Arm)
+		}
+		a := arms[r.Arm]
+		if a == nil {
+			a = &acc{seen: map[string]bool{}}
+			a.sum.Arm = r.Arm
+			arms[r.Arm] = a
+		}
+		if a.seen[r.CaseID] {
+			return nil, fmt.Errorf("score: duplicate result for case %s arm %s", r.CaseID, r.Arm)
+		}
+		a.seen[r.CaseID] = true
+		if r.Status == results.StatusError {
+			a.sum.Errors++
+			continue
+		}
+		a.walls = append(a.walls, r.WallMS)
+		switch c.Kind {
+		case corpus.Seeded:
+			a.sum.Seeded++
+			s, l := hit(r.Verdict.Findings, c.Mutation, toleranceLines)
+			a.sn++
+			if s {
+				a.sk++
+			}
+			if l {
+				a.ln++
+			}
+		case corpus.Unmodified:
+			a.sum.Unmodified++
+			a.fn++
+			if r.Verdict.Verdict == results.VerdictRequestChanges {
+				a.fk++
+			}
+			a.an++
+			if r.Verdict.Verdict == c.Recorded {
+				a.ak++
+			}
+		}
+	}
+	names := make([]string, 0, len(arms))
+	for n := range arms {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := make([]ArmSummary, 0, len(names))
+	for _, n := range names {
+		a := arms[n]
+		s := a.sum
+		s.Missing = len(cases) - len(a.seen)
+		s.RecallStrict = Wilson(a.sk, a.sn)
+		s.RecallLoose = Wilson(a.ln, a.sn)
+		s.FalseReject = Wilson(a.fk, a.fn)
+		s.Agreement = Wilson(a.ak, a.an)
+		s.MedianWallMS = median(a.walls)
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// median is the middle value, or for an even count the integer mean of the two
+// middle values; 0 for no values.
+func median(v []int64) int64 {
+	if len(v) == 0 {
+		return 0
+	}
+	s := slices.Clone(v)
+	slices.Sort(s)
+	m := len(s) / 2
+	if len(s)%2 == 1 {
+		return s[m]
+	}
+	return (s[m-1] + s[m]) / 2
+}
