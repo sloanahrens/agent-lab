@@ -1,0 +1,33 @@
+package sample
+
+import (
+	"errors"
+	"os"
+)
+
+// Load reads the file and checks its size.
+func Load(path string, limit int) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > limit {
+		return nil, errors.New("too large")
+	}
+	return data, nil
+}
+
+// Head returns the first n bytes, or fewer.
+func Head(b []byte, n int) []byte {
+	if n < 0 || n >= len(b) {
+		return b
+	}
+	return b[0:n]
+}
+
+func Close(f *os.File) error {
+	if closeErr := f.Close(); closeErr != nil {
+		return closeErr
+	}
+	return nil
+}
