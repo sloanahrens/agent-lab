@@ -1,0 +1,192 @@
+package evalcfg
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sloanahrens/agent-lab/internal/eval/score"
+)
+
+const shipped = "../../../config/eval.json"
+
+func loadShipped(t *testing.T) Config {
+	t.Helper()
+	c, err := Load(shipped)
+	if err != nil {
+		t.Fatalf("shipped config: %v", err)
+	}
+	return c
+}
+
+func TestShippedConfigLoads(t *testing.T) {
+	c := loadShipped(t)
+	if len(c.Arms) != 2 || c.Arms[0].Name != "sonnet" || c.Arms[1].Name != "flash" {
+		t.Fatalf("arms = %+v", c.Arms)
+	}
+	if !reflect.DeepEqual(c.VerifyCmd, []string{"make", "gate-test"}) {
+		t.Fatalf("verify_cmd = %v", c.VerifyCmd)
+	}
+	if c.Seed != 20261011 || c.Seeded != 60 || c.OmDepth != "standard" {
+		t.Fatalf("unexpected values: %+v", c)
+	}
+}
+
+func TestScoreBarMatchesDefault(t *testing.T) {
+	if got := loadShipped(t).ScoreBar(); got != score.DefaultBar() {
+		t.Fatalf("ScoreBar = %+v, want %+v", got, score.DefaultBar())
+	}
+}
+
+func TestTimeouts(t *testing.T) {
+	c := loadShipped(t)
+	if c.OmTimeout() != 300*time.Second || c.VerifyTimeout() != 600*time.Second {
+		t.Fatalf("timeouts %v %v", c.OmTimeout(), c.VerifyTimeout())
+	}
+}
+
+func TestValidateFailures(t *testing.T) {
+	cases := map[string]func(c *Config){
+		"no arms":           func(c *Config) { c.Arms = nil },
+		"dup name":          func(c *Config) { c.Arms[1].Name = "sonnet" },
+		"unsafe name":       func(c *Config) { c.Arms[0].Name = "../x" },
+		"empty name":        func(c *Config) { c.Arms[0].Name = "" },
+		"empty backend":     func(c *Config) { c.Arms[0].Backend = nil },
+		"empty element":     func(c *Config) { c.Arms[0].Backend = []string{"a", ""} },
+		"missing sonnet":    func(c *Config) { c.Arms[0].Name = "other" },
+		"missing flash":     func(c *Config) { c.Arms[1].Name = "other" },
+		"neg tolerance":     func(c *Config) { c.ToleranceLines = -1 },
+		"margin below 0":    func(c *Config) { c.Bar.RecallMargin = -0.1 },
+		"margin above 1":    func(c *Config) { c.Bar.StayRecallGap = 1.1 },
+		"fr margin above 1": func(c *Config) { c.Bar.FalseRejectMargin = 1.5 },
+		"recall > stay":     func(c *Config) { c.Bar.RecallMargin = 0.3 },
+		"fr > stay":         func(c *Config) { c.Bar.FalseRejectMargin = 0.2 },
+		"parallel 0":        func(c *Config) { c.Parallel = 0 },
+		"om_bin empty":      func(c *Config) { c.OmBin = "" },
+		"bad depth":         func(c *Config) { c.OmDepth = "extreme" },
+		"threshold 0":       func(c *Config) { c.OmThreshold = 0 },
+		"threshold >1":      func(c *Config) { c.OmThreshold = 1.01 },
+		"om timeout 0":      func(c *Config) { c.OmTimeoutSec = 0 },
+		"verify timeout 0":  func(c *Config) { c.VerifyTimeoutSec = 0 },
+		"verify_cmd nil":    func(c *Config) { c.VerifyCmd = nil },
+		"verify_cmd empty":  func(c *Config) { c.VerifyCmd = []string{} },
+		"verify_cmd elem":   func(c *Config) { c.VerifyCmd = []string{"make", ""} },
+		"seeded 0":          func(c *Config) { c.Seeded = 0 },
+		"unmodified 0":      func(c *Config) { c.Unmodified = 0 },
+		"min_go_added 0":    func(c *Config) { c.MinGoAdded = 0 },
+	}
+	for name, mut := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := loadShipped(t)
+			// Detach slices so a mutation cannot leak between cases.
+			c.Arms = append([]ArmConfig(nil), c.Arms...)
+			for i := range c.Arms {
+				c.Arms[i].Backend = append([]string(nil), c.Arms[i].Backend...)
+			}
+			mut(&c)
+			if err := c.Validate(); err == nil {
+				t.Fatal("expected a validation error")
+			}
+		})
+	}
+}
+
+func TestValidateAcceptsBoundaries(t *testing.T) {
+	c := loadShipped(t)
+	c.ToleranceLines = 0
+	c.OmThreshold = 1
+	c.Bar = BarConfig{}
+	c.OmDepth = "quick"
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	c.Arms = append(c.Arms, ArmConfig{Name: "third", Backend: []string{"x"}})
+	if err := c.Validate(); err != nil {
+		t.Fatalf("extra arm: %v", err)
+	}
+}
+
+func TestLoadStrict(t *testing.T) {
+	b, err := os.ReadFile(shipped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := strings.Replace(string(b), `"seed"`, `"bogus": 1, "seed"`, 1)
+	p := filepath.Join(t.TempDir(), "eval.json")
+	if err := os.WriteFile(p, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Load(p)
+	if err == nil || !strings.Contains(err.Error(), p) || !strings.Contains(err.Error(), "bogus") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLoadErrorsNamePath(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "eval.json")
+	if err := os.WriteFile(p, []byte(`{"parallel": 0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), p) {
+		t.Fatalf("validation err should name path: %v", err)
+	}
+	if _, err := Load(p + ".missing"); err == nil {
+		t.Fatal("missing file should error")
+	}
+}
+
+func TestOmArmsTilde(t *testing.T) {
+	c := Config{Arms: []ArmConfig{
+		{Name: "sonnet", Backend: []string{"~/x", "~", "a~b", "-p", "~/.local/bin/claude", "~user/y"}},
+		{Name: "flash", Backend: []string{"/abs", "~/"}},
+	}}
+	arms, err := c.OmArms("/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want0 := []string{"/home/u/x", "/home/u", "a~b", "-p", "/home/u/.local/bin/claude", "~user/y"}
+	if arms[0].Name != "sonnet" || !reflect.DeepEqual(arms[0].Backend, want0) {
+		t.Fatalf("arm0 = %+v", arms[0])
+	}
+	if want1 := []string{"/abs", "/home/u"}; !reflect.DeepEqual(arms[1].Backend, want1) {
+		t.Fatalf("arm1 = %+v", arms[1])
+	}
+	// The config itself is not mutated.
+	if c.Arms[0].Backend[0] != "~/x" {
+		t.Fatal("OmArms mutated the config")
+	}
+}
+
+func TestOmArmsNeedsHome(t *testing.T) {
+	if _, err := loadShipped(t).OmArms(""); err == nil {
+		t.Fatal("empty home should error")
+	}
+}
+
+func TestPathHonoursEnv(t *testing.T) {
+	t.Setenv("AGENT_LAB_EVAL_CONFIG", "")
+	if Path() != DefaultPath || DefaultPath != "config/eval.json" {
+		t.Fatalf("Path() = %q", Path())
+	}
+	t.Setenv("AGENT_LAB_EVAL_CONFIG", "/tmp/other.json")
+	if Path() != "/tmp/other.json" {
+		t.Fatalf("Path() = %q", Path())
+	}
+}
+
+func TestLoadRejectsTrailingData(t *testing.T) {
+	b, err := os.ReadFile(shipped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "eval.json")
+	if err := os.WriteFile(p, append(b, []byte(`{"extra": true}`)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), p) {
+		t.Fatalf("trailing data should error naming the path: %v", err)
+	}
+}
