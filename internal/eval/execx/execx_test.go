@@ -1,0 +1,60 @@
+package execx
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestOSCapturesOutputAndExit(t *testing.T) {
+	out, err := OS{}.Run(context.Background(), "", nil, "sh", "-c", "echo hi; echo bad 1>&2; exit 3")
+	if err != nil {
+		t.Fatalf("a non-zero exit must not be an error: %v", err)
+	}
+	if out.Exit != 3 || strings.TrimSpace(string(out.Stdout)) != "hi" || strings.TrimSpace(string(out.Stderr)) != "bad" {
+		t.Fatalf("got exit=%d stdout=%q stderr=%q", out.Exit, out.Stdout, out.Stderr)
+	}
+}
+
+func TestOSEnvAndDir(t *testing.T) {
+	dir := t.TempDir()
+	out, err := OS{}.Run(context.Background(), dir, []string{"EXECX_T=ok"}, "sh", "-c", "echo $EXECX_T; pwd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(out.Stdout), "ok\n") {
+		t.Fatalf("env not applied: %q", out.Stdout)
+	}
+}
+
+func TestOSContextEndIsAnError(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := OS{}.Run(ctx, "", nil, "sleep", "5")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("want deadline exceeded, got %v", err)
+	}
+}
+
+func TestOSMissingBinaryIsAnError(t *testing.T) {
+	if _, err := (OS{}).Run(context.Background(), "", nil, "definitely-not-a-binary-xyz"); err == nil {
+		t.Fatal("want an error for a binary that cannot start")
+	}
+}
+
+func TestFakeRecordsAndFailsWithoutHandler(t *testing.T) {
+	var f Fake
+	if _, err := f.Run(context.Background(), "d", []string{"A=1"}, "git", "status"); err == nil {
+		t.Fatal("a Fake with no handler must fail")
+	}
+	f.Handler = func(c Call) (Output, error) { return Output{Stdout: []byte(c.Line())}, nil }
+	out, err := f.Run(context.Background(), "d", nil, "git", "log", "-1")
+	if err != nil || string(out.Stdout) != "git log -1" {
+		t.Fatalf("got %q %v", out.Stdout, err)
+	}
+	if n := len(f.Calls()); n != 2 {
+		t.Fatalf("want 2 recorded calls, got %d", n)
+	}
+}
