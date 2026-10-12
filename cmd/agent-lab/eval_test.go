@@ -1,0 +1,542 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
+	"github.com/sloanahrens/agent-lab/internal/eval/execx"
+	"github.com/sloanahrens/agent-lab/internal/eval/results"
+)
+
+const evalSrc = `package x
+
+func f(a, b int) bool {
+	if a == b {
+		return true
+	}
+	if a < b {
+		return false
+	}
+	return a > 3
+}
+`
+
+const evalFile = "pkg/x.go"
+
+const approveJSON = `{"score":0.92,"verdict":"approve","summary":"ok","findings":[]}`
+
+const evalConfigJSON = `{
+  "arms": [
+    {"name": "sonnet", "backend": ["~/bin/claude", "-p", "--model", "sonnet"]},
+    {"name": "flash",  "backend": ["~/bin/flash", "-p"]}
+  ],
+  "tolerance_lines": 3,
+  "bar": {"recall_margin": 0.10, "false_reject_margin": 0.05, "stay_recall_gap": 0.20, "stay_false_reject_gap": 0.10},
+  "parallel": 2,
+  "om_bin": "om",
+  "om_depth": "standard",
+  "om_threshold": 0.6,
+  "om_timeout_sec": 300,
+  "verify_timeout_sec": 600,
+  "verify_cmd": ["make", "gate-test"],
+  "seeded": 2,
+  "unmodified": 2,
+  "min_go_added": 3,
+  "seed": 7
+}`
+
+// harness fakes git, go, make and om for the eval commands.
+type harness struct {
+	t              *testing.T
+	dir            string
+	cfg            string
+	ledger         string
+	stdout, stderr bytes.Buffer
+	fake           *execx.Fake
+	d              evalDeps
+
+	mu         sync.Mutex
+	omOut      string
+	makeEnv    [][]string
+	reviewArgs [][]string
+	reviewEnv  [][]string
+	worktrees  int
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	h := &harness{t: t, dir: t.TempDir(), omOut: approveJSON}
+	h.cfg = filepath.Join(h.dir, "eval.json")
+	h.write(h.cfg, evalConfigJSON)
+	h.ledger = filepath.Join(h.dir, "ledger.jsonl")
+	var rows []string
+	for i := 1; i <= 6; i++ {
+		rows = append(rows, fmt.Sprintf(`{"bead":"b%d","rig":"gastown","landed_commit":"%040x","gate_result":"pass (ci)","om_verdict":"approve","landed_at":"2026-0%d-05T00:00:00Z"}`, i, 0xabc000+i, i))
+	}
+	h.write(h.ledger, strings.Join(rows, "\n")+"\n")
+	h.fake = &execx.Fake{Handler: h.handle}
+	h.d = evalDeps{
+		X:      h.fake,
+		Now:    func() time.Time { return time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC) },
+		Stdout: &h.stdout, Stderr: &h.stderr,
+		Getenv: func(string) string { return "" },
+		Home:   "/home/tester",
+	}
+	return h
+}
+
+func (h *harness) write(path, s string) {
+	h.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *harness) handle(c execx.Call) (execx.Output, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch c.Name {
+	case "go":
+		switch strings.Join(c.Args, " ") {
+		case "env GOCACHE":
+			return execx.Output{Stdout: []byte("/fake/gocache\n")}, nil
+		case "env GOMODCACHE":
+			return execx.Output{Stdout: []byte("/fake/gomod\n")}, nil
+		}
+	case "make":
+		h.makeEnv = append(h.makeEnv, c.Env)
+		return execx.Output{}, nil
+	case "om":
+		if c.Args[0] == "version" {
+			return execx.Output{Stdout: []byte("om version 0.9.9\n")}, nil
+		}
+		h.reviewArgs = append(h.reviewArgs, c.Args)
+		h.reviewEnv = append(h.reviewEnv, c.Env)
+		return execx.Output{Stdout: []byte(h.omOut)}, nil
+	case "git":
+		a := c.Args // -C dir verb ...
+		switch a[2] {
+		case "rev-parse":
+			return execx.Output{Stdout: []byte("b" + strings.TrimSuffix(a[3], "^1")[1:] + "\n")}, nil
+		case "diff":
+			if a[3] == "--numstat" {
+				return execx.Output{Stdout: []byte("5\t0\t" + evalFile + "\n")}, nil
+			}
+			return execx.Output{Stdout: []byte("@@ -0,0 +1,11 @@\n")}, nil
+		case "show":
+			return execx.Output{Stdout: []byte(evalSrc)}, nil
+		case "worktree":
+			switch a[3] {
+			case "add":
+				h.worktrees++
+				p := a[len(a)-2]
+				if err := os.MkdirAll(filepath.Join(p, "pkg"), 0o755); err != nil {
+					return execx.Output{}, err
+				}
+				return execx.Output{}, os.WriteFile(filepath.Join(p, evalFile), []byte(evalSrc), 0o644)
+			case "remove":
+				return execx.Output{}, os.RemoveAll(a[len(a)-1])
+			}
+		}
+		return execx.Output{}, nil
+	}
+	return execx.Output{}, fmt.Errorf("unexpected command %s", c.Line())
+}
+
+func (h *harness) eval(args ...string) int {
+	h.stdout.Reset()
+	h.stderr.Reset()
+	return runEval(args, h.d)
+}
+
+func (h *harness) manifestPath() string { return filepath.Join(h.dir, "manifest.json") }
+func (h *harness) resultsRoot() string  { return filepath.Join(h.dir, "results") }
+
+// unmodifiedManifest saves a manifest of n unmodified cases and returns it.
+func (h *harness) unmodifiedManifest(n int) corpus.Manifest {
+	h.t.Helper()
+	m := corpus.Manifest{Version: corpus.ManifestVersion, Seed: 1, Repo: "gastown", LedgerSHA256: strings.Repeat("a", 64)}
+	for i := 1; i <= n; i++ {
+		l := fmt.Sprintf("%040x", 0xabc000+i)
+		m.Cases = append(m.Cases, corpus.Case{ID: fmt.Sprintf("b%d-unmodified", i), Rig: "gastown", Bead: fmt.Sprintf("b%d", i),
+			Base: "b" + l[1:], Landed: l, Kind: corpus.Unmodified, Recorded: "approve"})
+	}
+	if err := corpus.Save(h.manifestPath(), m); err != nil {
+		h.t.Fatal(err)
+	}
+	return m
+}
+
+func (h *harness) runArgs(extra ...string) []string {
+	return append([]string{"om-review", "run", "--config", h.cfg, "--manifest", h.manifestPath(), "--results", h.resultsRoot(),
+		"--repo", "/repo", "--scratch", filepath.Join(h.dir, "scratch")}, extra...)
+}
+
+func (h *harness) corpusArgs(extra ...string) []string {
+	return append([]string{"om-review", "corpus", "--config", h.cfg, "--repo", "/repo", "--ledger", h.ledger,
+		"--out", h.manifestPath(), "--scratch", filepath.Join(h.dir, "scratch")}, extra...)
+}
+
+func TestEvalUsageErrors(t *testing.T) {
+	h := newHarness(t)
+	for name, args := range map[string][]string{
+		"none":             {},
+		"no suite":         {"nope"},
+		"suite only":       {"om-review"},
+		"unknown sub":      {"om-review", "bogus"},
+		"corpus no repo":   {"om-review", "corpus", "--config", h.cfg, "--ledger", h.ledger},
+		"corpus no ledger": {"om-review", "corpus", "--config", h.cfg, "--repo", "/repo"},
+		"run no repo":      {"om-review", "run", "--config", h.cfg, "--manifest", h.manifestPath()},
+		"bad flag":         {"om-review", "report", "--wat"},
+		"bad config":       {"om-review", "report", "--config", filepath.Join(h.dir, "missing.json")},
+		"corpus bad cfg":   {"om-review", "corpus", "--config", filepath.Join(h.dir, "missing.json"), "--repo", "/r", "--ledger", h.ledger},
+	} {
+		if code := h.eval(args...); code != 2 {
+			t.Errorf("%s: exit %d, want 2 (stderr %q)", name, code, h.stderr.String())
+		}
+		if name != "bad flag" && !strings.Contains(h.stderr.String(), "agent-lab: ") && !strings.Contains(h.stderr.String(), "usage") {
+			t.Errorf("%s: stderr %q lacks prefix", name, h.stderr.String())
+		}
+	}
+	if n := len(h.fake.Calls()); n != 0 {
+		t.Fatalf("usage errors ran %d commands", n)
+	}
+}
+
+func TestEvalRepoFromEnv(t *testing.T) {
+	h := newHarness(t)
+	h.d.Getenv = func(k string) string {
+		return map[string]string{"AGENT_LAB_EVAL_REPO": "/repo", "AGENT_LAB_EVAL_LEDGER": h.ledger}[k]
+	}
+	code := h.eval("om-review", "corpus", "--config", h.cfg, "--out", h.manifestPath())
+	if code != 2 || !strings.Contains(h.stdout.String(), "--yes") || strings.Contains(h.stderr.String(), "required") {
+		t.Fatalf("exit %d stdout %q stderr %q", code, h.stdout.String(), h.stderr.String())
+	}
+}
+
+func TestCorpusRefusesWithoutYes(t *testing.T) {
+	h := newHarness(t)
+	if code := h.eval(h.corpusArgs()...); code != 2 {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(h.stdout.String(), "--yes") {
+		t.Fatalf("stdout %q does not say how to proceed", h.stdout.String())
+	}
+	if _, err := os.Stat(h.manifestPath()); err == nil {
+		t.Fatal("manifest written without --yes")
+	}
+	if n := len(h.fake.Calls()); n != 0 {
+		t.Fatalf("ran %d commands without --yes", n)
+	}
+}
+
+func TestCorpusYesBuildsManifest(t *testing.T) {
+	h := newHarness(t)
+	if code := h.eval(h.corpusArgs("--yes")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	m, err := corpus.Load(h.manifestPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, u := m.Counts(); s != 2 || u != 2 || m.Repo != "gastown" || m.Seed != 7 {
+		t.Fatalf("manifest %d/%d %+v", s, u, m)
+	}
+	if !strings.Contains(h.stdout.String(), "2 seeded") {
+		t.Fatalf("stdout %q", h.stdout.String())
+	}
+	if len(h.makeEnv) == 0 {
+		t.Fatal("verify never ran")
+	}
+	env := strings.Join(h.makeEnv[0], " ")
+	if !strings.Contains(env, "GOCACHE=/fake/gocache") || !strings.Contains(env, "GOMODCACHE=/fake/gomod") || !strings.Contains(env, "HOME=") {
+		t.Fatalf("verify env %q", env)
+	}
+	for _, e := range h.makeEnv[0] {
+		if home, ok := strings.CutPrefix(e, "HOME="); ok {
+			if _, err := os.Stat(home); err == nil {
+				t.Fatalf("throwaway home %s not removed", home)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(h.dir, "scratch", "b1-seeded")); err == nil {
+		t.Fatal("checkout left behind")
+	}
+}
+
+func TestCorpusSeedFlagOverridesConfig(t *testing.T) {
+	h := newHarness(t)
+	if code := h.eval(h.corpusArgs("--yes", "--seed", "99")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	m, _ := corpus.Load(h.manifestPath())
+	if m.Seed != 99 {
+		t.Fatalf("seed %d", m.Seed)
+	}
+}
+
+func TestRunRefusesWithoutYes(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(3)
+	if code := h.eval(h.runArgs()...); code != 2 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	out := h.stdout.String()
+	for _, want := range []string{"3 cases", "2 arms", "6 reviews", "Pro Max", "--yes"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("plan output lacks %q:\n%s", want, out)
+		}
+	}
+	if n := len(h.fake.Calls()); n != 0 {
+		t.Fatalf("ran %d commands without --yes", n)
+	}
+	if _, err := os.Stat(h.resultsRoot()); err == nil {
+		t.Fatal("results written without --yes")
+	}
+}
+
+func TestRunHappyPathAndResume(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(3)
+	if code := h.eval(h.runArgs("--yes")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), "ran 6") {
+		t.Fatalf("stdout %q", h.stdout.String())
+	}
+	date := "2026-10-11"
+	for _, arm := range []string{"sonnet", "flash"} {
+		rs, err := results.Read(filepath.Join(h.resultsRoot(), date, arm))
+		if err != nil || len(rs) != 3 {
+			t.Fatalf("%s: %d results, %v", arm, len(rs), err)
+		}
+		if rs[0].OmVersion != "0.9.9" || rs[0].Verdict.Verdict != "approve" {
+			t.Fatalf("%s result %+v", arm, rs[0])
+		}
+	}
+	// Review args: the arm's backend, ~ expanded against Home, one element per flag.
+	var sawSonnet bool
+	for _, a := range h.reviewArgs {
+		line := strings.Join(a, " ")
+		if strings.Contains(line, "--backend /home/tester/bin/claude --backend -p --backend --model --backend sonnet") {
+			sawSonnet = true
+		}
+	}
+	if !sawSonnet {
+		t.Fatalf("no sonnet review args: %v", h.reviewArgs[0])
+	}
+	for _, e := range h.reviewEnv {
+		dir, ok := strings.CutPrefix(e[0], "XDG_CONFIG_HOME=")
+		if !ok {
+			t.Fatalf("env %v", e)
+		}
+		if _, err := os.Stat(dir); err == nil {
+			t.Fatalf("per-review config home %s not removed", dir)
+		}
+	}
+	if h.worktrees != 3 {
+		t.Fatalf("%d worktrees, want one per case", h.worktrees)
+	}
+
+	reviews := len(h.reviewArgs)
+	if code := h.eval(h.runArgs("--yes")...); code != 0 {
+		t.Fatalf("resume exit %d stderr %s", code, h.stderr.String())
+	}
+	if len(h.reviewArgs) != reviews || !strings.Contains(h.stdout.String(), "0 reviews") || !strings.Contains(h.stdout.String(), "ran 0") {
+		t.Fatalf("resume reran reviews: %d -> %d\n%s", reviews, len(h.reviewArgs), h.stdout.String())
+	}
+}
+
+func TestRunErroredReviewsStillExitZero(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(1)
+	h.omOut = "not json"
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), "errored 1") {
+		t.Fatalf("stdout %q", h.stdout.String())
+	}
+}
+
+func TestRunArmsLimitAndForce(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(3)
+	if code := h.eval(h.runArgs("--arms", "nope")...); code != 2 || !strings.Contains(h.stderr.String(), "nope") {
+		t.Fatalf("unknown arm: exit %d stderr %q", code, h.stderr.String())
+	}
+	if code := h.eval(h.runArgs("--arms", "flash,flash")...); code != 2 {
+		t.Fatalf("duplicate arm: exit %d", code)
+	}
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash", "--limit", "1")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	rs, _ := results.Read(filepath.Join(h.resultsRoot(), "2026-10-11", "flash"))
+	if len(rs) != 1 {
+		t.Fatalf("limit 1 wrote %d results", len(rs))
+	}
+	if _, err := os.Stat(filepath.Join(h.resultsRoot(), "2026-10-11", "sonnet")); err == nil {
+		t.Fatal("sonnet ran though --arms flash")
+	}
+	n := len(h.reviewArgs)
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash", "--limit", "1", "--force")...); code != 0 {
+		t.Fatalf("force exit %d stderr %s", code, h.stderr.String())
+	}
+	if len(h.reviewArgs) != n+1 {
+		t.Fatalf("--force did not re-run: %d -> %d", n, len(h.reviewArgs))
+	}
+	if code := h.eval(h.runArgs("--limit", "-1")...); code != 2 {
+		t.Fatalf("negative limit: exit %d", code)
+	}
+	if code := h.eval(h.runArgs("--date", "../x")...); code != 2 {
+		t.Fatalf("unsafe date: exit %d", code)
+	}
+}
+
+func TestRunBadManifest(t *testing.T) {
+	h := newHarness(t)
+	h.write(h.manifestPath(), `{"version":1,"cases":[]}`)
+	if code := h.eval(h.runArgs("--yes")...); code != 2 {
+		t.Fatalf("exit %d", code)
+	}
+	if n := len(h.fake.Calls()); n != 0 {
+		t.Fatalf("ran %d commands on a bad manifest", n)
+	}
+}
+
+// seedReport stores hand-made results for date: cases c1 seeded (mutation
+// pkg/x.go:4), c2 and c3 unmodified.
+func (h *harness) seedReport(date string, arms ...string) {
+	h.t.Helper()
+	l := func(i int) string { return fmt.Sprintf("%040x", 0xabc000+i) }
+	m := corpus.Manifest{Version: 1, Seed: 1, Repo: "gastown", LedgerSHA256: strings.Repeat("a", 64), Cases: []corpus.Case{
+		{ID: "c1", Rig: "gastown", Bead: "b1", Base: "b" + l(1)[1:], Landed: l(1), Kind: corpus.Seeded, Verified: true, Recorded: "approve",
+			Mutation: &corpus.MutationRef{Op: "cmp", File: evalFile, Line: 4, Offset: 30, Orig: "==", New: "!=", Seed: 1}},
+		{ID: "c2", Rig: "gastown", Bead: "b2", Base: "b" + l(2)[1:], Landed: l(2), Kind: corpus.Unmodified, Recorded: "approve"},
+		{ID: "c3", Rig: "gastown", Bead: "b3", Base: "b" + l(3)[1:], Landed: l(3), Kind: corpus.Unmodified, Recorded: "approve"},
+	}}
+	if err := corpus.Save(h.manifestPath(), m); err != nil {
+		h.t.Fatal(err)
+	}
+	for _, arm := range arms {
+		dir := filepath.Join(h.resultsRoot(), date, arm)
+		hit := results.Result{CaseID: "c1", Arm: arm, Status: results.StatusOK, WallMS: 1000,
+			Verdict: results.Verdict{Score: 0.2, Verdict: "request_changes", Findings: []results.Finding{{ID: "f", Severity: "major", Path: evalFile, Line: 5, Title: "t"}}}}
+		ok := func(id string) results.Result {
+			return results.Result{CaseID: id, Arm: arm, Status: results.StatusOK, WallMS: 2000, Verdict: results.Verdict{Score: 0.9, Verdict: "approve", Findings: []results.Finding{}}}
+		}
+		for _, r := range []results.Result{hit, ok("c2"), ok("c3")} {
+			if err := results.Write(dir, r, false); err != nil {
+				h.t.Fatal(err)
+			}
+		}
+	}
+}
+
+func (h *harness) reportArgs(extra ...string) []string {
+	return append([]string{"om-review", "report", "--config", h.cfg, "--manifest", h.manifestPath(), "--results", h.resultsRoot()}, extra...)
+}
+
+func TestReportWritesSummary(t *testing.T) {
+	h := newHarness(t)
+	h.seedReport("2026-10-11", "sonnet", "flash")
+	if code := h.eval(h.reportArgs("--date", "2026-10-11")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	out := h.stdout.String()
+	for _, want := range []string{"# om-review eval summary", "## Arm flash", "## Arm sonnet", "Recall (strict) | 100.0% (1/1", "False-reject | 0.0% (0/2", "**recommend**"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(h.resultsRoot(), "2026-10-11", "summary.md"))
+	if err != nil || string(b) != out {
+		t.Fatalf("summary.md %v differs from stdout", err)
+	}
+	// A summary.md next to the arm dirs must not break a second report.
+	if code := h.eval(h.reportArgs("--date", "2026-10-11")...); code != 0 {
+		t.Fatalf("second report exit %d stderr %s", code, h.stderr.String())
+	}
+	if n := len(h.fake.Calls()); n != 0 {
+		t.Fatalf("report ran %d commands", n)
+	}
+}
+
+func TestReportJSON(t *testing.T) {
+	h := newHarness(t)
+	h.seedReport("2026-10-11", "sonnet", "flash")
+	if code := h.eval(h.reportArgs("--date", "2026-10-11", "--json")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	var got struct {
+		Date           string
+		Recommendation string
+		Arms           []struct {
+			Arm          string
+			Seeded       int
+			RecallStrict struct{ K, N int }
+		}
+	}
+	dec := json.NewDecoder(&h.stdout)
+	if err := dec.Decode(&got); err != nil {
+		t.Fatalf("%v\n%s", err, h.stdout.String())
+	}
+	if got.Date != "2026-10-11" || got.Recommendation != "recommend" || len(got.Arms) != 2 || got.Arms[0].Arm != "flash" || got.Arms[0].RecallStrict.K != 1 {
+		t.Fatalf("json %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(h.resultsRoot(), "2026-10-11", "summary.md")); err != nil {
+		t.Fatal("--json must still write summary.md")
+	}
+}
+
+func TestReportMissingArm(t *testing.T) {
+	h := newHarness(t)
+	h.seedReport("2026-10-11", "sonnet")
+	if code := h.eval(h.reportArgs("--date", "2026-10-11")...); code != 2 || !strings.Contains(h.stderr.String(), "flash") {
+		t.Fatalf("exit %d stderr %q", code, h.stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(h.resultsRoot(), "2026-10-11", "summary.md")); err == nil {
+		t.Fatal("summary.md written for an incomplete eval")
+	}
+}
+
+func TestReportLatestDate(t *testing.T) {
+	h := newHarness(t)
+	if code := h.eval(h.reportArgs()...); code != 2 {
+		t.Fatalf("no results: exit %d", code)
+	}
+	h.seedReport("2026-10-09", "sonnet")
+	h.seedReport("2026-10-11", "sonnet", "flash")
+	if code := h.eval(h.reportArgs("--json")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	var got struct{ Date string }
+	if err := json.Unmarshal(h.stdout.Bytes(), &got); err != nil || got.Date != "2026-10-11" {
+		t.Fatalf("date %q err %v", got.Date, err)
+	}
+}
+
+func TestRunDispatchesEvalAndKeepsLedger(t *testing.T) {
+	now := time.Date(2026, 10, 11, 0, 0, 0, 0, time.UTC)
+	if code := run([]string{"eval"}, now); code != 2 {
+		t.Fatalf("eval without args: exit %d", code)
+	}
+	if code := run([]string{"ledger"}, now); code != 2 {
+		t.Fatalf("ledger usage: exit %d", code)
+	}
+	missing := filepath.Join(t.TempDir(), "none.json")
+	if code := run([]string{"ledger", "reconcile", "--config", missing, "--observed-usd", "1"}, now); code != 2 {
+		t.Fatalf("ledger reconcile with a missing config: exit %d", code)
+	}
+}

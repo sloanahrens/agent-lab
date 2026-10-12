@@ -1,0 +1,438 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
+	"github.com/sloanahrens/agent-lab/internal/eval/evalcfg"
+	"github.com/sloanahrens/agent-lab/internal/eval/execx"
+	"github.com/sloanahrens/agent-lab/internal/eval/omrun"
+	"github.com/sloanahrens/agent-lab/internal/eval/results"
+	"github.com/sloanahrens/agent-lab/internal/eval/runner"
+	"github.com/sloanahrens/agent-lab/internal/eval/score"
+)
+
+const (
+	evalUsage = "usage: agent-lab eval om-review corpus|run|report [flags]"
+
+	defaultManifest = "eval/corpus/om-review/manifest.json"
+	defaultResults  = "eval/results/om-review"
+)
+
+// evalDeps are the side effects the eval subcommands use, injected so tests
+// run no real process and touch no real environment.
+type evalDeps struct {
+	X              execx.Exec
+	Now            func() time.Time
+	Stdout, Stderr io.Writer
+	Getenv         func(string) string
+	Home           string // user home for ~ expansion in arm backends
+}
+
+// runEval dispatches `eval om-review <sub>`. It returns 0 on success (a run
+// whose reviews errored is a success: errors are data) and 2 on a usage,
+// system or harness error.
+func runEval(args []string, d evalDeps) int {
+	if len(args) < 2 || args[0] != "om-review" {
+		fmt.Fprintln(d.Stderr, evalUsage)
+		return 2
+	}
+	var err error
+	switch args[1] {
+	case "corpus":
+		err = evalCorpus(args[2:], d)
+	case "run":
+		err = evalRun(args[2:], d)
+	case "report":
+		err = evalReport(args[2:], d)
+	default:
+		fmt.Fprintln(d.Stderr, evalUsage)
+		return 2
+	}
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, flag.ErrHelp):
+		return 0
+	case errors.Is(err, errRefused):
+		return 2
+	case errors.Is(err, errFlags):
+		return 2
+	}
+	fmt.Fprintln(d.Stderr, "agent-lab:", err)
+	return 2
+}
+
+var (
+	// errRefused means the command printed its plan and stopped for lack of --yes.
+	errRefused = errors.New("refused without --yes")
+	// errFlags means the flag package already reported the problem.
+	errFlags = errors.New("bad flags")
+)
+
+func (d evalDeps) env(key string) string {
+	if d.Getenv == nil {
+		return ""
+	}
+	return d.Getenv(key)
+}
+
+func (d evalDeps) flags(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet("eval om-review "+name, flag.ContinueOnError)
+	fs.SetOutput(d.Stderr)
+	return fs
+}
+
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return errFlags
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	return nil
+}
+
+// requireFlag fails when a path flag is empty after its env default.
+func requireFlag(name, env string, v string) error {
+	if v == "" {
+		return fmt.Errorf("--%s is required (or set %s)", name, env)
+	}
+	return nil
+}
+
+// scratchDir returns the scratch directory to use and a func removing it. A
+// scratch the caller named is left in place; the default is a fresh temp dir.
+func scratchDir(flagVal string) (string, func(), error) {
+	if flagVal != "" {
+		return flagVal, func() {}, nil
+	}
+	dir, err := os.MkdirTemp("", "agent-lab-eval-scratch-")
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() { os.RemoveAll(dir) }, nil
+}
+
+func evalContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt)
+}
+
+func evalCorpus(args []string, d evalDeps) error {
+	fs := d.flags("corpus")
+	cfgPath := fs.String("config", evalcfg.Path(), "eval config file")
+	repo := fs.String("repo", d.env("AGENT_LAB_EVAL_REPO"), "repo to select landings from (env AGENT_LAB_EVAL_REPO)")
+	ledger := fs.String("ledger", d.env("AGENT_LAB_EVAL_LEDGER"), "landing ledger JSONL (env AGENT_LAB_EVAL_LEDGER)")
+	out := fs.String("out", defaultManifest, "manifest to write")
+	scratch := fs.String("scratch", d.env("AGENT_LAB_EVAL_SCRATCH"), "scratch dir for checkouts (env AGENT_LAB_EVAL_SCRATCH; default a temp dir)")
+	seed := fs.Int64("seed", 0, "selection seed (default from config)")
+	yes := fs.Bool("yes", false, "go ahead; without it, print what would happen and exit 2")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if err := requireFlag("repo", "AGENT_LAB_EVAL_REPO", *repo); err != nil {
+		return err
+	}
+	if err := requireFlag("ledger", "AGENT_LAB_EVAL_LEDGER", *ledger); err != nil {
+		return err
+	}
+	cfg, err := evalcfg.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	seedSet := false
+	fs.Visit(func(f *flag.Flag) { seedSet = seedSet || f.Name == "seed" })
+	if !seedSet {
+		*seed = cfg.Seed
+	}
+	spare := cfg.Seeded / 2
+	if !*yes {
+		fmt.Fprintf(d.Stdout, "corpus: would select %d seeded and %d unmodified cases from %s (ledger %s, seed %d).\n",
+			cfg.Seeded, cfg.Unmodified, *repo, *ledger, *seed)
+		fmt.Fprintf(d.Stdout, "Seeded and up to %d spare landings are mutated and verified, at most one `%s` per mutant tried (timeout %s each).\n",
+			spare, strings.Join(cfg.VerifyCmd, " "), cfg.VerifyTimeout())
+		fmt.Fprintln(d.Stdout, "Host only: it checks out scratch worktrees and runs the verify command there with a throwaway HOME.")
+		fmt.Fprintf(d.Stdout, "Would write %s. Re-run with --yes to proceed.\n", *out)
+		return errRefused
+	}
+
+	rows, sum, err := corpus.ReadLedger(*ledger)
+	if err != nil {
+		return err
+	}
+	ctx, stop := evalContext()
+	defer stop()
+	gocache, err := goEnv(ctx, d.X, "GOCACHE")
+	if err != nil {
+		return err
+	}
+	gomod, err := goEnv(ctx, d.X, "GOMODCACHE")
+	if err != nil {
+		return err
+	}
+	sd, cleanScratch, err := scratchDir(*scratch)
+	if err != nil {
+		return err
+	}
+	defer cleanScratch()
+	home, err := os.MkdirTemp("", "agent-lab-eval-home-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(home)
+
+	m, err := corpus.Build(ctx, d.X, corpus.BuildOptions{
+		Repo: *repo, Rig: "gastown", Scratch: sd, LedgerSHA256: sum,
+		Seed: *seed, Seeded: cfg.Seeded, Unmodified: cfg.Unmodified, MinGoAdded: cfg.MinGoAdded,
+		Verify: corpus.VerifyOptions{Cmd: cfg.VerifyCmd, Timeout: cfg.VerifyTimeout(), Home: home, GoCache: gocache, GoModCache: gomod},
+		Log:    func(format string, a ...any) { fmt.Fprintf(d.Stderr, "corpus: "+format+"\n", a...) },
+	}, rows)
+	if err != nil {
+		return err
+	}
+	if err := corpus.Save(*out, m); err != nil {
+		return err
+	}
+	s, u := m.Counts()
+	fmt.Fprintf(d.Stdout, "corpus: wrote %s: %d seeded, %d unmodified cases\n", *out, s, u)
+	return nil
+}
+
+// goEnv returns the value of one `go env` variable.
+func goEnv(ctx context.Context, x execx.Exec, key string) (string, error) {
+	o, err := x.Run(ctx, "", nil, "go", "env", key)
+	if err != nil {
+		return "", fmt.Errorf("go env %s: %w", key, err)
+	}
+	v := strings.TrimSpace(string(o.Stdout))
+	if o.Exit != 0 || v == "" {
+		return "", fmt.Errorf("go env %s: exit %d, value %q", key, o.Exit, v)
+	}
+	return v, nil
+}
+
+func evalRun(args []string, d evalDeps) error {
+	fs := d.flags("run")
+	cfgPath := fs.String("config", evalcfg.Path(), "eval config file")
+	manifest := fs.String("manifest", defaultManifest, "corpus manifest")
+	armList := fs.String("arms", "", "comma-separated arms to run (default all configured)")
+	parallel := fs.Int("parallel", 0, "cases in flight at once (default from config)")
+	limit := fs.Int("limit", 0, "run only the first N cases (0 = all)")
+	force := fs.Bool("force", false, "re-run and overwrite stored results")
+	yes := fs.Bool("yes", false, "go ahead; without it, print the plan and exit 2")
+	date := fs.String("date", d.Now().UTC().Format("2006-01-02"), "results date directory")
+	repo := fs.String("repo", d.env("AGENT_LAB_EVAL_REPO"), "repo the cases were selected from (env AGENT_LAB_EVAL_REPO)")
+	scratch := fs.String("scratch", d.env("AGENT_LAB_EVAL_SCRATCH"), "scratch dir for checkouts (env AGENT_LAB_EVAL_SCRATCH; default a temp dir)")
+	resultsRoot := fs.String("results", defaultResults, "results root directory")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if err := requireFlag("repo", "AGENT_LAB_EVAL_REPO", *repo); err != nil {
+		return err
+	}
+	cfg, err := evalcfg.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	m, err := corpus.Load(*manifest)
+	if err != nil {
+		return err
+	}
+	all, err := cfg.OmArms(d.Home)
+	if err != nil {
+		return err
+	}
+	arms, err := pickArms(all, *armList)
+	if err != nil {
+		return err
+	}
+	if *parallel == 0 {
+		*parallel = cfg.Parallel
+	}
+
+	// Cases run in parallel and share Stderr.
+	var logMu sync.Mutex
+	// scratch is resolved only once the run is approved.
+	var sd string
+	omOpts := omrun.Options{OmBin: cfg.OmBin, Depth: cfg.OmDepth, Threshold: cfg.OmThreshold, Timeout: cfg.OmTimeout(), Now: d.Now}
+	o := runner.Options{
+		Manifest: m, Arms: arms, ResultsRoot: *resultsRoot, Date: *date,
+		Parallel: *parallel, Limit: *limit, Force: *force,
+		Materialize: func(ctx context.Context, c corpus.Case) (string, func() error, error) {
+			return corpus.Materialize(ctx, d.X, *repo, sd, c)
+		},
+		Review: func(ctx context.Context, c corpus.Case, a omrun.Arm, checkout string) (results.Result, error) {
+			home, err := os.MkdirTemp("", "agent-lab-eval-om-")
+			if err != nil {
+				return results.Result{}, err
+			}
+			defer os.RemoveAll(home)
+			oo := omOpts
+			oo.ConfigHome = home
+			return omrun.Review(ctx, d.X, c, a, checkout, oo)
+		},
+		Log: func(format string, a ...any) {
+			logMu.Lock()
+			defer logMu.Unlock()
+			fmt.Fprintf(d.Stderr, "run: "+format+"\n", a...)
+		},
+	}
+	plan, err := runner.MakePlan(o)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(d.Stdout, "plan: %d cases, %d arms (%s), %d reviews to run, %d already stored, results in %s\n",
+		plan.Cases, plan.Arms, armNames(arms), plan.Reviews, plan.Skipped, filepath.Join(*resultsRoot, *date))
+	fmt.Fprintln(d.Stdout, "warning: sonnet reviews draw on Pro Max limits.")
+	if !*yes {
+		fmt.Fprintln(d.Stdout, "Re-run with --yes to proceed.")
+		return errRefused
+	}
+
+	ctx, stop := evalContext()
+	defer stop()
+	if o.OmVersion, err = omrun.OmVersion(ctx, d.X, cfg.OmBin); err != nil {
+		return err
+	}
+	var clean func()
+	if sd, clean, err = scratchDir(*scratch); err != nil {
+		return err
+	}
+	defer clean()
+	st, err := runner.Run(ctx, o)
+	fmt.Fprintf(d.Stdout, "run: ran %d, skipped %d, errored %d\n", st.Ran, st.Skipped, st.Errored)
+	return err
+}
+
+// pickArms selects the named arms, in config order. An empty list selects all.
+func pickArms(all []omrun.Arm, list string) ([]omrun.Arm, error) {
+	if list == "" {
+		return all, nil
+	}
+	want := map[string]bool{}
+	for _, n := range strings.Split(list, ",") {
+		n = strings.TrimSpace(n)
+		if want[n] {
+			return nil, fmt.Errorf("--arms: duplicate arm %q", n)
+		}
+		want[n] = true
+	}
+	var out []omrun.Arm
+	for _, a := range all {
+		if want[a.Name] {
+			out = append(out, a)
+			delete(want, a.Name)
+		}
+	}
+	if len(want) > 0 {
+		var bad []string
+		for n := range want {
+			bad = append(bad, fmt.Sprintf("%q", n))
+		}
+		sort.Strings(bad)
+		return nil, fmt.Errorf("--arms: unknown arm %s (configured: %s)", strings.Join(bad, ", "), armNames(all))
+	}
+	return out, nil
+}
+
+func armNames(arms []omrun.Arm) string {
+	n := make([]string, len(arms))
+	for i, a := range arms {
+		n[i] = a.Name
+	}
+	return strings.Join(n, ", ")
+}
+
+func evalReport(args []string, d evalDeps) error {
+	fs := d.flags("report")
+	cfgPath := fs.String("config", evalcfg.Path(), "eval config file")
+	resultsRoot := fs.String("results", defaultResults, "results root directory")
+	date := fs.String("date", "", "results date directory (default the latest)")
+	manifest := fs.String("manifest", defaultManifest, "corpus manifest")
+	asJSON := fs.Bool("json", false, "print JSON instead of markdown")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	cfg, err := evalcfg.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	m, err := corpus.Load(*manifest)
+	if err != nil {
+		return err
+	}
+	if *date == "" {
+		if *date, err = latestDate(*resultsRoot); err != nil {
+			return err
+		}
+	}
+	rs, err := results.ReadDate(*resultsRoot, *date)
+	if err != nil {
+		return err
+	}
+	sums, err := score.Summarise(m.Cases, rs, cfg.ToleranceLines)
+	if err != nil {
+		return err
+	}
+	by := map[string]score.ArmSummary{}
+	for _, s := range sums {
+		by[s.Arm] = s
+	}
+	for _, want := range []string{"sonnet", "flash"} {
+		if _, ok := by[want]; !ok {
+			return fmt.Errorf("no results for arm %q under %s", want, filepath.Join(*resultsRoot, *date))
+		}
+	}
+	rec := score.Decide(by["sonnet"], by["flash"], cfg.ScoreBar())
+	md := score.Render(sums, rec)
+	if err := os.WriteFile(filepath.Join(*resultsRoot, *date, "summary.md"), []byte(md), 0o644); err != nil {
+		return err
+	}
+	if !*asJSON {
+		_, err = io.WriteString(d.Stdout, md)
+		return err
+	}
+	b, err := json.MarshalIndent(struct {
+		Date           string               `json:"date"`
+		Recommendation score.Recommendation `json:"recommendation"`
+		Arms           []score.ArmSummary   `json:"arms"`
+	}{*date, rec, sums}, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(d.Stdout, "%s\n", b)
+	return err
+}
+
+// latestDate is the lexically greatest date directory under root.
+func latestDate(root string) (string, error) {
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return "", err
+	}
+	latest := ""
+	for _, e := range ents {
+		if e.IsDir() && results.SafeName(e.Name()) && e.Name() > latest {
+			latest = e.Name()
+		}
+	}
+	if latest == "" {
+		return "", fmt.Errorf("no results under %s", root)
+	}
+	return latest, nil
+}
