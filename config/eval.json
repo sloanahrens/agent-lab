@@ -15,5 +15,6 @@
   "seeded": 60,
   "unmodified": 60,
   "min_go_added": 5,
+  "min_landed_at": "2026-10-01T12:00:00Z",
   "seed": 20261011
 }

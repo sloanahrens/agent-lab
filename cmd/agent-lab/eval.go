@@ -141,6 +141,7 @@ func evalCorpus(args []string, d evalDeps) error {
 	out := fs.String("out", defaultManifest, "manifest to write")
 	scratch := fs.String("scratch", d.env("AGENT_LAB_EVAL_SCRATCH"), "scratch dir for checkouts (env AGENT_LAB_EVAL_SCRATCH; default a temp dir)")
 	seed := fs.Int64("seed", 0, "selection seed (default from config)")
+	since := fs.String("since", "", "skip landings before this RFC 3339 time (default min_landed_at from config; an empty value means no cutoff)")
 	yes := fs.Bool("yes", false, "go ahead; without it, print what would happen and exit 2")
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -155,15 +156,24 @@ func evalCorpus(args []string, d evalDeps) error {
 	if err != nil {
 		return err
 	}
-	seedSet := false
-	fs.Visit(func(f *flag.Flag) { seedSet = seedSet || f.Name == "seed" })
+	seedSet, sinceSet := false, false
+	fs.Visit(func(f *flag.Flag) {
+		seedSet = seedSet || f.Name == "seed"
+		sinceSet = sinceSet || f.Name == "since"
+	})
 	if !seedSet {
 		*seed = cfg.Seed
 	}
+	if !sinceSet {
+		*since = cfg.MinLandedAt
+	}
+	if _, _, err := corpus.ParseCutoff(*since); err != nil {
+		return err
+	}
 	spare := cfg.Seeded / 2
 	if !*yes {
-		fmt.Fprintf(d.Stdout, "corpus: would select %d seeded and %d unmodified cases from %s (ledger %s, seed %d).\n",
-			cfg.Seeded, cfg.Unmodified, *repo, *ledger, *seed)
+		fmt.Fprintf(d.Stdout, "corpus: would select %d seeded and %d unmodified cases from %s (ledger %s, seed %d, landed since %s).\n",
+			cfg.Seeded, cfg.Unmodified, *repo, *ledger, *seed, sinceText(*since))
 		fmt.Fprintf(d.Stdout, "Seeded and up to %d spare landings are mutated and verified, at most one `%s` per mutant tried (timeout %s each).\n",
 			spare, strings.Join(cfg.VerifyCmd, " "), cfg.VerifyTimeout())
 		fmt.Fprintln(d.Stdout, "Host only: it checks out scratch worktrees and runs the verify command there with a throwaway HOME.")
@@ -197,7 +207,7 @@ func evalCorpus(args []string, d evalDeps) error {
 	defer os.RemoveAll(home)
 
 	m, err := corpus.Build(ctx, d.X, corpus.BuildOptions{
-		Repo: *repo, Rig: "gastown", Scratch: sd, LedgerSHA256: sum,
+		Repo: *repo, Rig: "gastown", Scratch: sd, LedgerSHA256: sum, MinLandedAt: *since,
 		Seed: *seed, Seeded: cfg.Seeded, Unmodified: cfg.Unmodified, MinGoAdded: cfg.MinGoAdded,
 		Verify: corpus.VerifyOptions{Cmd: cfg.VerifyCmd, Timeout: cfg.VerifyTimeout(), Home: home, GoCache: gocache, GoModCache: gomod},
 		Log:    func(format string, a ...any) { fmt.Fprintf(d.Stderr, "corpus: "+format+"\n", a...) },
@@ -211,6 +221,13 @@ func evalCorpus(args []string, d evalDeps) error {
 	s, u := m.Counts()
 	fmt.Fprintf(d.Stdout, "corpus: wrote %s: %d seeded, %d unmodified cases\n", *out, s, u)
 	return nil
+}
+
+func sinceText(since string) string {
+	if since == "" {
+		return "any time"
+	}
+	return since
 }
 
 // goEnv returns the value of one `go env` variable.

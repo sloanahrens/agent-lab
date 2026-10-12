@@ -190,3 +190,22 @@ func TestLoadRejectsTrailingData(t *testing.T) {
 		t.Fatalf("trailing data should error naming the path: %v", err)
 	}
 }
+
+func TestMinLandedAt(t *testing.T) {
+	c := loadShipped(t)
+	if c.MinLandedAt != "2026-10-01T12:00:00Z" {
+		t.Fatalf("shipped min_landed_at = %q", c.MinLandedAt)
+	}
+	for _, ok := range []string{"", "2026-10-01T12:00:00Z", "2026-10-01T12:00:00.5+02:00"} {
+		c.MinLandedAt = ok
+		if err := c.Validate(); err != nil {
+			t.Errorf("min_landed_at %q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"2026-10-01", "yesterday", "2026-10-01 12:00:00", "2026-13-01T00:00:00Z", " "} {
+		c.MinLandedAt = bad
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "min_landed_at") {
+			t.Errorf("min_landed_at %q: err = %v", bad, err)
+		}
+	}
+}

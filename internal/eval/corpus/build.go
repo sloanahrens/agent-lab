@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/execx"
 	"github.com/sloanahrens/agent-lab/internal/eval/mutate"
@@ -13,9 +14,12 @@ import (
 // BuildOptions controls Build. Spare is how many extra seeded landings to
 // over-select so landings without a verifiable mutant can be replaced (0 means
 // Seeded/2); MaxTries is how many mutation candidates are tried per landing
-// (0 means 5).
+// (0 means 5). MinLandedAt is an RFC 3339 cutoff: rows landed before it, and
+// rows whose landed_at does not parse, are dropped before selection (empty means
+// no cutoff).
 type BuildOptions struct {
 	Repo, Rig, Scratch, LedgerSHA256 string
+	MinLandedAt                      string
 	Seed                             int64
 	Seeded, Unmodified, MinGoAdded   int
 	Spare                            int
@@ -46,6 +50,10 @@ func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) 
 		logf = func(string, ...any) {}
 	}
 	if err := checkVerify(o.Verify); err != nil {
+		return Manifest{}, err
+	}
+	rows, err := sinceCutoff(o.MinLandedAt, rows, logf)
+	if err != nil {
 		return Manifest{}, err
 	}
 	seeded, unmod, err := Select(ctx, x, SelectOptions{Repo: o.Repo, Rig: o.Rig, Seed: o.Seed,
@@ -81,6 +89,44 @@ func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) 
 		return Manifest{}, err
 	}
 	return m, nil
+}
+
+// ParseCutoff parses a min_landed_at value. ok is false for the empty string,
+// which means no cutoff.
+func ParseCutoff(s string) (t time.Time, ok bool, err error) {
+	if s == "" {
+		return time.Time{}, false, nil
+	}
+	t, err = time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("corpus: min_landed_at %q is not an RFC 3339 time: %w", s, err)
+	}
+	return t, true, nil
+}
+
+// sinceCutoff drops the rows landed before min. A row landed exactly at min is
+// kept; a row whose landed_at does not parse is dropped, since it cannot be
+// shown to be recent enough.
+func sinceCutoff(min string, rows []LedgerRow, logf func(string, ...any)) ([]LedgerRow, error) {
+	cut, ok, err := ParseCutoff(min)
+	if err != nil || !ok {
+		return rows, err
+	}
+	kept := make([]LedgerRow, 0, len(rows))
+	early, unparsable := 0, 0
+	for _, r := range rows {
+		at, err := time.Parse(time.RFC3339, r.LandedAt)
+		switch {
+		case err != nil:
+			unparsable++
+		case at.Before(cut):
+			early++
+		default:
+			kept = append(kept, r)
+		}
+	}
+	logf("min_landed_at %s: dropped %d landings before it and %d with an unparsable landed_at, kept %d", min, early, unparsable, len(kept))
+	return kept, nil
 }
 
 func checkVerify(v VerifyOptions) error {
