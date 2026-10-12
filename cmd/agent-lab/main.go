@@ -1,7 +1,9 @@
-// Command agent-lab is the operator surface for the provider wrapper. Its one
-// subcommand, `ledger reconcile`, is a monthly price sanity check: it compares
-// the wrapper's ledger total with account-wide DeepSeek spend and fails when
-// the ledger claims more than the account spent. It never edits the ledger.
+// Command agent-lab is the operator surface for the provider wrapper and the
+// om-review eval. `ledger reconcile` is a monthly price sanity check: it
+// compares the wrapper's ledger total with account-wide DeepSeek spend and
+// fails when the ledger claims more than the account spent. It never edits
+// the ledger. `eval om-review corpus|run|report` builds, runs and scores the
+// reviewer comparison (see eval.go).
 package main
 
 import (
@@ -10,6 +12,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/sloanahrens/agent-lab/internal/eval/execx"
 	"github.com/sloanahrens/agent-lab/internal/llm/config"
 	"github.com/sloanahrens/agent-lab/internal/llm/ledger"
 )
@@ -19,8 +22,13 @@ func main() { os.Exit(run(os.Args[1:], time.Now())) }
 // run dispatches a subcommand and returns the process exit code: 0 on success,
 // 1 when the ledger overcounts, 2 on any error.
 func run(args []string, now time.Time) int {
+	if len(args) > 0 && args[0] == "eval" {
+		home, _ := os.UserHomeDir()
+		return runEval(args[1:], evalDeps{X: execx.OS{}, Now: time.Now, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, Home: home})
+	}
 	if len(args) < 2 || args[0] != "ledger" || args[1] != "reconcile" {
 		fmt.Fprintln(os.Stderr, "usage: agent-lab ledger reconcile [--config PATH] [--observed-usd N]")
+		fmt.Fprintln(os.Stderr, "       agent-lab eval om-review corpus|run|report [flags]")
 		return 2
 	}
 	fs := flag.NewFlagSet("ledger reconcile", flag.ContinueOnError)
