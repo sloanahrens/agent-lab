@@ -540,3 +540,82 @@ func TestRunDispatchesEvalAndKeepsLedger(t *testing.T) {
 		t.Fatalf("ledger reconcile with a missing config: exit %d", code)
 	}
 }
+
+// longLedger writes a ledger of n rows, bead b<i> landed on 2026-<i>-05.
+func (h *harness) longLedger(n int) {
+	h.t.Helper()
+	var rows []string
+	for i := 1; i <= n; i++ {
+		rows = append(rows, fmt.Sprintf(`{"bead":"b%d","rig":"gastown","landed_commit":"%040x","gate_result":"pass (ci)","om_verdict":"approve","landed_at":"2026-%02d-05T00:00:00Z"}`, i, 0xabc000+i, i))
+	}
+	h.write(h.ledger, strings.Join(rows, "\n")+"\n")
+}
+
+func (h *harness) setMinLandedAt(v string) {
+	h.t.Helper()
+	h.write(h.cfg, strings.Replace(evalConfigJSON, `"seed": 7`, `"min_landed_at": "`+v+`", "seed": 7`, 1))
+}
+
+func TestCorpusSinceFlagOverridesConfig(t *testing.T) {
+	h := newHarness(t)
+	h.longLedger(9)
+	// The config cutoff leaves one landing, too few for a corpus; --since
+	// replaces it, and --since "" lifts it.
+	h.setMinLandedAt("2026-09-05T00:00:00Z")
+	if code := h.eval(h.corpusArgs("--yes")...); code != 2 {
+		t.Fatalf("config cutoff: exit %d, want a failure", code)
+	}
+	if code := h.eval(h.corpusArgs("--yes", "--since", "2026-05-05T00:00:00Z")...); code != 0 {
+		t.Fatalf("--since: exit %d stderr %s", code, h.stderr.String())
+	}
+	m, err := corpus.Load(h.manifestPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range m.Cases {
+		if c.Bead < "b5" {
+			t.Fatalf("case %s landed before --since", c.ID)
+		}
+	}
+	if !strings.Contains(h.stderr.String(), "dropped 4 landings before it") {
+		t.Fatalf("stderr %q does not report the cutoff", h.stderr.String())
+	}
+	if code := h.eval(h.corpusArgs("--yes", "--since", "")...); code != 0 {
+		t.Fatalf("empty --since: exit %d stderr %s", code, h.stderr.String())
+	}
+}
+
+func TestCorpusUsesConfigCutoff(t *testing.T) {
+	h := newHarness(t)
+	h.longLedger(9)
+	h.setMinLandedAt("2026-05-05T00:00:00Z")
+	if code := h.eval(h.corpusArgs("--yes")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	m, _ := corpus.Load(h.manifestPath())
+	for _, c := range m.Cases {
+		if c.Bead < "b5" {
+			t.Fatalf("case %s landed before min_landed_at", c.ID)
+		}
+	}
+}
+
+func TestCorpusBadSinceFailsBeforeAnyCommand(t *testing.T) {
+	h := newHarness(t)
+	for _, args := range [][]string{h.corpusArgs("--yes", "--since", "2026-10-01"), h.corpusArgs("--since", "soon")} {
+		if code := h.eval(args...); code != 2 || !strings.Contains(h.stderr.String(), "min_landed_at") {
+			t.Fatalf("exit %d stderr %q", code, h.stderr.String())
+		}
+	}
+	if n := len(h.fake.Calls()); n != 0 {
+		t.Fatalf("ran %d commands", n)
+	}
+}
+
+func TestCorpusDryRunNamesCutoff(t *testing.T) {
+	h := newHarness(t)
+	h.eval(h.corpusArgs("--since", "2026-10-01T12:00:00Z")...)
+	if !strings.Contains(h.stdout.String(), "landed since 2026-10-01T12:00:00Z") {
+		t.Fatalf("stdout %q", h.stdout.String())
+	}
+}

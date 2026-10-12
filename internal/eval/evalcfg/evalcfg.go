@@ -58,6 +58,7 @@ type Config struct {
 	Seeded           int         `json:"seeded"`
 	Unmodified       int         `json:"unmodified"`
 	MinGoAdded       int         `json:"min_go_added"`
+	MinLandedAt      string      `json:"min_landed_at"`
 	Seed             int64       `json:"seed"`
 }
 
@@ -87,8 +88,8 @@ func unit(x float64) bool { return x >= 0 && x <= 1 } // false for NaN
 // Validate rejects a config the eval could not run or interpret: arms that are
 // missing, duplicated, unsafe as file names or without a command; no sonnet or
 // flash arm (the recommendation compares those two); a bar that is out of
-// range or whose recommend margins exceed its stay gaps; and non-positive
-// sizes, timeouts or parallelism.
+// range or whose recommend margins exceed its stay gaps; non-positive sizes,
+// timeouts or parallelism; and a min_landed_at that is neither empty nor RFC 3339.
 func (c Config) Validate() error {
 	if len(c.Arms) == 0 {
 		return fmt.Errorf("arms must not be empty")
@@ -156,6 +157,11 @@ func (c Config) Validate() error {
 	}
 	if c.Seeded < 1 || c.Unmodified < 1 || c.MinGoAdded < 1 {
 		return fmt.Errorf("seeded, unmodified and min_go_added must be >= 1")
+	}
+	if c.MinLandedAt != "" {
+		if _, err := time.Parse(time.RFC3339, c.MinLandedAt); err != nil {
+			return fmt.Errorf("min_landed_at must be empty or an RFC 3339 time, got %q: %v", c.MinLandedAt, err)
+		}
 	}
 	return nil
 }

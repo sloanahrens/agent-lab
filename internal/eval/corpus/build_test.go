@@ -3,6 +3,7 @@ package corpus
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -230,5 +231,83 @@ func TestBuildDefaultsAndInvalidOptions(t *testing.T) {
 		if _, err := Build(context.Background(), newLab(nil).Fake, o, buildRows()); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func rowAt(bead string, c byte, landedAt string) LedgerRow {
+	r := row(bead, c, "2026-01")
+	r.LandedAt = landedAt
+	return r
+}
+
+func TestSinceCutoff(t *testing.T) {
+	const cut = "2026-03-05T00:00:00Z"
+	rows := []LedgerRow{
+		rowAt("before", '1', "2026-03-04T23:59:59Z"),
+		rowAt("equal", '2', cut),
+		rowAt("after", '3', "2026-03-05T00:00:01Z"),
+		rowAt("offset-before", '4', "2026-03-05T01:00:00+02:00"), // 2026-03-04T23:00:00Z
+		rowAt("unparsable", '5', "2026-13-45T00:00:00Z"),
+		rowAt("date-only", '6', "2026-03-06"),
+	}
+	got, err := sinceCutoff(cut, rows, func(string, ...any) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, r := range got {
+		names = append(names, r.Bead)
+	}
+	if want := []string{"equal", "after"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("kept %v, want %v", names, want)
+	}
+	// With no cutoff nothing is dropped, not even an unparsable landed_at.
+	got, err = sinceCutoff("", rows, nil)
+	if err != nil || len(got) != len(rows) {
+		t.Fatalf("empty cutoff kept %d of %d, err %v", len(got), len(rows), err)
+	}
+	if _, err := sinceCutoff("2026-03-05", rows, func(string, ...any) {}); err == nil {
+		t.Fatal("a cutoff that is not RFC 3339 was accepted")
+	}
+}
+
+func TestBuildMinLandedAt(t *testing.T) {
+	rows := []LedgerRow{
+		rowAt("old1", '1', "2026-02-05T00:00:00Z"), rowAt("old2", '2', "2026-02-06T00:00:00Z"),
+		rowAt("bad", '3', "2026-13-45T00:00:00Z"),
+		rowAt("n1", '4', "2026-03-05T00:00:00Z"), rowAt("n2", '5', "2026-03-06T00:00:00Z"), rowAt("n3", '6', "2026-03-07T00:00:00Z"),
+		rowAt("n4", '7', "2026-03-08T00:00:00Z"), rowAt("n5", '8', "2026-03-09T00:00:00Z"),
+	}
+	o := buildOpts(t)
+	o.MinLandedAt = "2026-03-05T00:00:00Z"
+	var logged []string
+	o.Log = func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }
+	m, err := Build(context.Background(), newLab(nil).Fake, o, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range m.Cases {
+		if strings.HasPrefix(c.Bead, "old") || c.Bead == "bad" {
+			t.Fatalf("case %s landed before the cutoff or has no landed_at", c.ID)
+		}
+	}
+	if len(logged) == 0 || !strings.Contains(logged[0], "dropped 2 landings before it and 1 with an unparsable") {
+		t.Fatalf("log %q", logged)
+	}
+
+	// The same rows without a cutoff may use the early ones.
+	o.MinLandedAt = ""
+	if _, err := Build(context.Background(), newLab(nil).Fake, o, rows[:5]); err != nil {
+		t.Fatalf("no cutoff: %v", err)
+	}
+
+	// A cutoff that leaves too few landings fails rather than shrinking the corpus.
+	o.MinLandedAt = "2026-03-09T00:00:00Z"
+	if _, err := Build(context.Background(), newLab(nil).Fake, o, rows); err == nil {
+		t.Fatal("built a corpus from too few landings after the cutoff")
+	}
+	o.MinLandedAt = "yesterday"
+	if _, err := Build(context.Background(), newLab(nil).Fake, o, rows); err == nil {
+		t.Fatal("accepted an unparsable cutoff")
 	}
 }
