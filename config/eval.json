@@ -1,0 +1,19 @@
+{
+  "arms": [
+    {"name": "sonnet", "backend": ["~/.local/bin/claude", "-p", "--model", "sonnet"]},
+    {"name": "flash",  "backend": ["~/.local/bin/claude-deepseek-flash", "-p"]}
+  ],
+  "tolerance_lines": 3,
+  "bar": {"recall_margin": 0.10, "false_reject_margin": 0.05, "stay_recall_gap": 0.20, "stay_false_reject_gap": 0.10},
+  "parallel": 2,
+  "om_bin": "om",
+  "om_depth": "standard",
+  "om_threshold": 0.6,
+  "om_timeout_sec": 300,
+  "verify_timeout_sec": 600,
+  "verify_cmd": ["make", "gate-test"],
+  "seeded": 60,
+  "unmodified": 60,
+  "min_go_added": 5,
+  "seed": 20261011
+}
