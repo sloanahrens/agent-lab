@@ -21,12 +21,17 @@
     {
       "name": "no-network-in-tests",
       "weight": 2,
-      "guidance": "Unit tests make no network calls; tests that need a model use the stub or recorded fixtures. Every LLM call in the repo goes through the wrapper (stack.New), never the SDK directly. Live tests carry the `live` build tag and are never part of the gate."
+      "guidance": "Unit tests make no network calls; tests that need a model use the stub or recorded fixtures. Every LLM call in the repo goes through the wrapper (stack.New), never the SDK directly, with one exception: the eval harness (internal/eval) runs the installed om as an external process and makes no model call itself. Live tests carry the `live` build tag and are never part of the gate."
     },
     {
       "name": "contract-stability",
       "weight": 2,
       "guidance": "The Provider interface, Request/Response shapes, the config schema, the ledger line format (v1) and the fixture format are contracts for later specs (router, eval harness, tracing). Flag any change that could break a consumer or invalidate recorded fixtures."
+    },
+    {
+      "name": "eval-harness-isolation",
+      "weight": 2,
+      "guidance": "internal/eval never imports the SDK, reads a key or calls a model: it only exec's om through execx.Exec. Unit tests use execx.Fake and never run om, git, make or the network. omrun never reads or writes the live ~/.config/om/config.json (private XDG_CONFIG_HOME, every om setting passed as a flag) and never overrides HOME. A corrupt manifest, an unreadable result, an unverified seeded case or an unparseable verdict must return an error, never an empty summary. The eval never edits the model table or any town config."
     }
   ]
 }

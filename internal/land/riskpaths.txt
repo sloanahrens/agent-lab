@@ -8,5 +8,7 @@ internal/llm/layers/approved.go
 internal/llm/config/**
 internal/llm/anthropic/**
 config/llm.json
+config/eval.json
+internal/eval/omrun/**
 .om.json
 internal/land/riskpaths.txt
