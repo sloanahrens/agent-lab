@@ -1,0 +1,3 @@
+{"bead":"x-1","rig":"demo","branch":"b1","head":"h1","target":"main","base":"b0","landed_commit":"1111111111111111111111111111111111111111","patch_id":"p1","gate_result":"pass (ci exit 0 31s)","om_verdict":"approve","om_score":0.9,"route":"refinery","landed_at":"2026-09-30T04:00:14Z","risk_paths":["a"],"extra":{"k":1}}
+
+{"bead":"x-2","rig":"demo","gate_result":"build+lint","om_verdict":"skipped","om_score":0,"landed_at":"2026-10-01T00:00:00Z"}
