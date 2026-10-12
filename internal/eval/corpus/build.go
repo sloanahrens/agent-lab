@@ -1,0 +1,172 @@
+package corpus
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+
+	"github.com/sloanahrens/agent-lab/internal/eval/execx"
+	"github.com/sloanahrens/agent-lab/internal/eval/mutate"
+)
+
+// BuildOptions controls Build. Spare is how many extra seeded landings to
+// over-select so landings without a verifiable mutant can be replaced (0 means
+// Seeded/2); MaxTries is how many mutation candidates are tried per landing
+// (0 means 5).
+type BuildOptions struct {
+	Repo, Rig, Scratch, LedgerSHA256 string
+	Seed                             int64
+	Seeded, Unmodified, MinGoAdded   int
+	Spare                            int
+	MaxTries                         int
+	Verify                           VerifyOptions
+	Log                              func(format string, args ...any)
+}
+
+// Build selects landings from rows and returns the manifest: Seeded cases whose
+// mutant passed verification, then Unmodified cases. Nothing is saved.
+func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) (Manifest, error) {
+	switch {
+	case o.Repo == "" || o.Rig == "" || o.Scratch == "":
+		return Manifest{}, errors.New("corpus: build: Repo, Rig and Scratch are required")
+	case o.LedgerSHA256 == "":
+		return Manifest{}, errors.New("corpus: build: LedgerSHA256 is required")
+	case o.Seeded < 1 || o.Unmodified < 1 || o.MinGoAdded < 1 || o.Spare < 0 || o.MaxTries < 0:
+		return Manifest{}, errors.New("corpus: build: Seeded, Unmodified and MinGoAdded must be >= 1; Spare and MaxTries >= 0")
+	}
+	if o.Spare == 0 {
+		o.Spare = o.Seeded / 2
+	}
+	if o.MaxTries == 0 {
+		o.MaxTries = 5
+	}
+	logf := o.Log
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	if err := checkVerify(o.Verify); err != nil {
+		return Manifest{}, err
+	}
+	seeded, unmod, err := Select(ctx, x, SelectOptions{Repo: o.Repo, Rig: o.Rig, Seed: o.Seed,
+		Seeded: o.Seeded + o.Spare, Unmodified: o.Unmodified, MinGoAdded: o.MinGoAdded}, rows)
+	if err != nil {
+		return Manifest{}, err
+	}
+	m := Manifest{Version: ManifestVersion, Seed: o.Seed, Repo: o.Rig, LedgerSHA256: o.LedgerSHA256}
+	for i, l := range seeded {
+		if len(m.Cases) == o.Seeded {
+			break
+		}
+		c, ok, err := seedLanding(ctx, x, o, i, l, logf)
+		if err != nil {
+			return Manifest{}, err
+		}
+		if !ok {
+			logf("dropping %s: no mutant passed verification", l.Row.Bead)
+			continue
+		}
+		m.Cases = append(m.Cases, c)
+	}
+	if len(m.Cases) < o.Seeded {
+		return Manifest{}, fmt.Errorf("corpus: build: only %d of %d seeded cases verified after using all %d selected landings",
+			len(m.Cases), o.Seeded, len(seeded))
+	}
+	for _, l := range unmod {
+		c := landingCase(o, l)
+		c.ID, c.Kind = l.Row.Bead+"-unmodified", Unmodified
+		m.Cases = append(m.Cases, c)
+	}
+	if err := m.Validate(); err != nil {
+		return Manifest{}, err
+	}
+	return m, nil
+}
+
+func checkVerify(v VerifyOptions) error {
+	if len(v.Cmd) == 0 || v.Home == "" || v.Timeout <= 0 {
+		return errors.New("corpus: build: Verify needs Cmd, Home and a positive Timeout")
+	}
+	return nil
+}
+
+func landingCase(o BuildOptions, l Landing) Case {
+	return Case{Rig: o.Rig, Bead: l.Row.Bead, Base: l.Base, Landed: l.Row.LandedCommit, Recorded: l.Row.OmVerdict}
+}
+
+// seedLanding tries mutation candidates of landing l (index i in the seeded
+// list) until one passes verification. ok is false if none did.
+func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, i int, l Landing, logf func(string, ...any)) (Case, bool, error) {
+	remaining, err := candidatesFor(ctx, x, o, l)
+	if err != nil {
+		return Case{}, false, err
+	}
+	seed := o.Seed + int64(i)
+	for try := 0; try < o.MaxTries; try++ {
+		pick, ok := mutate.Choose(remaining, seed)
+		if !ok {
+			break
+		}
+		for j, r := range remaining {
+			if r.File == pick.File && r.Offset == pick.Offset && r.Op == pick.Op {
+				remaining = append(remaining[:j:j], remaining[j+1:]...)
+				break
+			}
+		}
+		c := landingCase(o, l)
+		c.ID, c.Kind = l.Row.Bead+"-seeded", Seeded
+		c.Mutation = &MutationRef{Op: string(pick.Op), File: pick.File, Line: pick.Line, Offset: pick.Offset, Orig: pick.Orig, New: pick.New, Seed: seed}
+		err := verifyCase(ctx, x, o, c)
+		if err == nil {
+			c.Verified = true
+			return c, true, nil
+		}
+		if !errors.Is(err, ErrVerifyFailed) {
+			return Case{}, false, err
+		}
+		logf("%s: %s at %s:%d rejected: %v", l.Row.Bead, pick.Op, pick.File, pick.Line, err)
+	}
+	return Case{}, false, nil
+}
+
+func verifyCase(ctx context.Context, x execx.Exec, o BuildOptions, c Case) error {
+	co, cleanup, err := Materialize(ctx, x, o.Repo, o.Scratch, c)
+	if err != nil {
+		return err
+	}
+	verr := Verify(ctx, x, co, o.Verify)
+	if cerr := cleanup(); cerr != nil && verr == nil {
+		return cerr
+	}
+	return verr
+}
+
+// candidatesFor lists every mutant of the Go lines l added, files ascending
+// then by offset.
+func candidatesFor(ctx context.Context, x execx.Exec, o BuildOptions, l Landing) ([]mutate.Mutant, error) {
+	files, err := ChangedGoFiles(ctx, x, o.Repo, l.Base, l.Row.LandedCommit)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(files, func(a, b int) bool { return files[a].Path < files[b].Path })
+	var all []mutate.Mutant
+	for _, f := range files {
+		if f.Added == 0 {
+			continue
+		}
+		ranges, err := AddedRanges(ctx, x, o.Repo, l.Base, l.Row.LandedCommit, f.Path)
+		if err != nil {
+			return nil, err
+		}
+		src, err := gitOut(ctx, x, o.Repo, "show", l.Row.LandedCommit+":"+f.Path)
+		if err != nil {
+			return nil, err
+		}
+		cs, err := mutate.Candidates(f.Path, []byte(src), ranges)
+		if err != nil {
+			return nil, fmt.Errorf("corpus: %s: %w", f.Path, err)
+		}
+		all = append(all, cs...)
+	}
+	return all, nil
+}
