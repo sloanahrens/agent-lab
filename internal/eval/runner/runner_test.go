@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
 	"github.com/sloanahrens/agent-lab/internal/eval/omrun"
@@ -40,7 +40,6 @@ type fake struct {
 	reviewed          []string // "case/arm"
 	checkouts         map[string]string
 	cur, max          atomic.Int32
-	delay             time.Duration
 	failReview        string // case id whose Review returns a harness error
 	failMaterialize   string
 	statusFor         func(c corpus.Case, a omrun.Arm) string
@@ -79,9 +78,6 @@ func (f *fake) review(ctx context.Context, c corpus.Case, a omrun.Arm, checkout 
 	defer f.cur.Add(-1)
 	if f.onReview != nil {
 		f.onReview(c)
-	}
-	if f.delay > 0 {
-		time.Sleep(f.delay)
 	}
 	f.mu.Lock()
 	f.reviewed = append(f.reviewed, c.ID+"/"+a.Name)
@@ -227,7 +223,16 @@ func TestLimit(t *testing.T) {
 
 func TestParallelBound(t *testing.T) {
 	f := newFake()
-	f.delay = 30 * time.Millisecond
+	// Hold every review until three are in flight at once, so the bound is
+	// reached by construction rather than by luck of timing.
+	var arrived atomic.Int32
+	allIn := make(chan struct{})
+	f.onReview = func(corpus.Case) {
+		if arrived.Add(1) == 3 {
+			close(allIn)
+		}
+		<-allIn
+	}
 	o := f.opts(t, 9)
 	o.Parallel = 3
 	if _, err := Run(context.Background(), o); err != nil {
@@ -237,7 +242,7 @@ func TestParallelBound(t *testing.T) {
 		t.Fatalf("max concurrency %d, want 2..3", m)
 	}
 	f = newFake()
-	f.delay = 5 * time.Millisecond
+	f.onReview = func(corpus.Case) { runtime.Gosched() }
 	o = f.opts(t, 4)
 	if _, err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
@@ -301,9 +306,32 @@ func TestMaterializeFailureStopsNewWork(t *testing.T) {
 func TestHarnessErrorLetsInFlightFinish(t *testing.T) {
 	f := newFake()
 	f.failReview = "c00"
-	f.delay = 40 * time.Millisecond
 	o := f.opts(t, 8)
 	o.Parallel = 2
+	// c00 fails only once c01 is in flight, and c01 finishes only after c00's
+	// checkout was cleaned up (the last thing before Run records the failure),
+	// so the failure is known before c01 frees its slot.
+	c01InFlight, c00Cleaned := make(chan struct{}), make(chan struct{})
+	var enter sync.Once
+	f.onReview = func(c corpus.Case) {
+		if c.ID == "c01" {
+			enter.Do(func() { close(c01InFlight) })
+			<-c00Cleaned
+			return
+		}
+		<-c01InFlight
+	}
+	materialize := o.Materialize
+	o.Materialize = func(ctx context.Context, c corpus.Case) (string, func() error, error) {
+		dir, cleanup, err := materialize(ctx, c)
+		if err != nil || c.ID != "c00" {
+			return dir, cleanup, err
+		}
+		return dir, func() error {
+			defer close(c00Cleaned)
+			return cleanup()
+		}, nil
+	}
 	st, err := Run(context.Background(), o)
 	if err == nil || !strings.Contains(err.Error(), "c00") {
 		t.Fatalf("err %v", err)

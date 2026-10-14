@@ -74,32 +74,26 @@ func TestBackoffDoublesAndCaps(t *testing.T) {
 }
 
 func TestPerCallTimeoutIsRetried(t *testing.T) {
-	n := 0
-	s := &stub.Stub{Reply: func(llm.Request) (llm.Response, error) {
-		n++
-		if n == 1 {
-			time.Sleep(50 * time.Millisecond) // exceeds CallTimeout
-			return llm.Response{}, context.DeadlineExceeded
-		}
-		return llm.Response{Text: "ok"}, nil
-	}}
-	r := Retrying{Next: ctxAware{s}, MaxRetries: 2, Base: time.Millisecond, MaxDelay: time.Second, CallTimeout: 10 * time.Millisecond, Sleep: noSleep, Jitter: fullDelay}
+	s := &hangsOnce{}
+	r := Retrying{Next: s, MaxRetries: 2, Base: time.Millisecond, MaxDelay: time.Second, CallTimeout: 10 * time.Millisecond, Sleep: noSleep, Jitter: fullDelay}
 	resp, err := r.Complete(context.Background(), llm.Request{})
 	if err != nil || resp.Text != "ok" {
 		t.Fatalf("resp=%+v err=%v", resp, err)
 	}
 }
 
-// ctxAware surfaces an attempt-context deadline as a status-0 transport error,
-// as the real base provider does.
-type ctxAware struct{ llm.Provider }
+// hangsOnce blocks its first call until the attempt context ends and surfaces
+// that as a status-0 transport error, as the real base provider does. Later
+// calls succeed.
+type hangsOnce struct{ n int }
 
-func (c ctxAware) Complete(ctx context.Context, r llm.Request) (llm.Response, error) {
-	resp, err := c.Provider.Complete(ctx, r)
-	if ctx.Err() != nil {
+func (h *hangsOnce) Complete(ctx context.Context, _ llm.Request) (llm.Response, error) {
+	h.n++
+	if h.n == 1 {
+		<-ctx.Done()
 		return llm.Response{}, &llm.TransportError{Status: 0, Err: ctx.Err()}
 	}
-	return resp, err
+	return llm.Response{Text: "ok"}, nil
 }
 
 func TestParentCancellationStops(t *testing.T) {

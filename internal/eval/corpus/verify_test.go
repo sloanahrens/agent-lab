@@ -56,13 +56,18 @@ func TestVerifyFailureTailsStderr(t *testing.T) {
 	}
 }
 
+// hangsUntilDone is a command that never finishes on its own: it returns when
+// the context Verify gave it ends, as the real OS exec does.
+type hangsUntilDone struct{}
+
+func (hangsUntilDone) Run(ctx context.Context, _ string, _ []string, _ string, _ ...string) (execx.Output, error) {
+	<-ctx.Done()
+	return execx.Output{Stderr: []byte("slow")}, ctx.Err()
+}
+
 func TestVerifyTimeout(t *testing.T) {
-	f := &execx.Fake{Handler: func(execx.Call) (execx.Output, error) {
-		time.Sleep(50 * time.Millisecond)
-		return execx.Output{Stderr: []byte("slow")}, context.DeadlineExceeded
-	}}
 	o := VerifyOptions{Cmd: []string{"make"}, Home: "/h", Timeout: 5 * time.Millisecond}
-	if err := Verify(context.Background(), f, "/co", o); !errors.Is(err, ErrVerifyFailed) {
+	if err := Verify(context.Background(), hangsUntilDone{}, "/co", o); !errors.Is(err, ErrVerifyFailed) {
 		t.Fatalf("err %v", err)
 	}
 }
