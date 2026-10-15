@@ -35,9 +35,13 @@ type Response struct {
 	Text      string
 	InTokens  int
 	OutTokens int
-	CostUSD   float64
-	Model     string
-	Attempts  int
+	// CacheWriteTokens and CacheReadTokens are input tokens billed at the
+	// provider's cache rates. InTokens excludes them.
+	CacheWriteTokens int
+	CacheReadTokens  int
+	CostUSD          float64
+	Model            string
+	Attempts         int
 	// StopReason is why the model stopped, as the API reported it (for
 	// example "end_turn" or "max_tokens"). Empty means no reason was
 	// reported, which is not the same as a normal stop.

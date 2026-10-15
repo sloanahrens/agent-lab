@@ -169,3 +169,20 @@ func TestValidateAllowsZeroPrice(t *testing.T) {
 		t.Fatalf("a zero price is finite and >= 0, so it must validate: %v", err)
 	}
 }
+
+func TestValidateRejectsBadCachePrice(t *testing.T) {
+	for name, bad := range map[string]float64{"negative": -1, "NaN": math.NaN(), "infinite": math.Inf(1)} {
+		c, err := Load(write(t, good))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Prices["deepseek-v4-flash"] = llm.Price{InPerM: 0.30, OutPerM: 1.20, CacheReadPerM: &bad}
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s cache read price: want error", name)
+		}
+		c.Prices["deepseek-v4-flash"] = llm.Price{InPerM: 0.30, OutPerM: 1.20, CacheWritePerM: &bad}
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s cache write price: want error", name)
+		}
+	}
+}

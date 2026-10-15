@@ -43,7 +43,8 @@ func run(args []string, now time.Time) int {
 		fmt.Fprintln(os.Stderr, "agent-lab:", err)
 		return 2
 	}
-	t, err := ledger.Open(cfg.StateDir(), time.Duration(cfg.LockWaitMs)*time.Millisecond).MonthTotal(now)
+	t, err := ledger.Open(cfg.StateDir(), time.Duration(cfg.LockWaitMs)*time.Millisecond).
+		WithOrphanAfter(time.Duration(cfg.OrphanAfterSec) * time.Second).MonthTotal(now)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "agent-lab:", err)
 		return 2
@@ -59,10 +60,9 @@ func run(args []string, now time.Time) int {
 
 	rep, ok := reconcile(t.USD, obs, reconcileTolerance)
 	fmt.Println(rep)
-	// Total.Open is the month's open reserves. The ledger exposes no per-line
-	// timestamps through MonthTotal, so this reports the count against the
-	// configured orphan threshold rather than age-filtering it.
-	fmt.Printf("open reserves %d   orphan_after_sec %d\n", t.Open, cfg.OrphanAfterSec)
+	// Total.Open counts reserves still at worst case; Reclaimed counts those
+	// released by a reclaim line after orphan_after_sec.
+	fmt.Printf("open reserves %d   reclaimed %d   orphan_after_sec %d\n", t.Open, t.Reclaimed, cfg.OrphanAfterSec)
 	if !ok {
 		return 1
 	}
