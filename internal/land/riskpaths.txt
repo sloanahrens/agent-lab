@@ -9,6 +9,9 @@ internal/llm/config/**
 internal/llm/anthropic/**
 config/llm.json
 config/eval.json
+internal/eval/corpus/**
+internal/eval/evalcfg/**
+internal/eval/execx/**
 internal/eval/omrun/**
 .om.json
 internal/land/riskpaths.txt
