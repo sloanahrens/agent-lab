@@ -88,10 +88,14 @@ func (p *provider) Complete(ctx context.Context, req llm.Request) (llm.Response,
 		}
 	}
 	return llm.Response{
-		Text:       text,
-		InTokens:   int(msg.Usage.InputTokens),
-		OutTokens:  int(msg.Usage.OutputTokens),
-		Model:      req.Model,
-		StopReason: string(msg.StopReason),
+		Text:      text,
+		InTokens:  int(msg.Usage.InputTokens),
+		OutTokens: int(msg.Usage.OutputTokens),
+		// The API reports cache tokens separately from InputTokens; leaving
+		// them out would leave them unbilled in the ledger.
+		CacheWriteTokens: int(msg.Usage.CacheCreationInputTokens),
+		CacheReadTokens:  int(msg.Usage.CacheReadInputTokens),
+		Model:            req.Model,
+		StopReason:       string(msg.StopReason),
 	}, nil
 }

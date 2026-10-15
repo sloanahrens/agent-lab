@@ -169,3 +169,21 @@ func TestNewFailsClosedWithoutKey(t *testing.T) {
 func providerCfgNoKey() config.ProviderCfg {
 	return config.ProviderCfg{KeyFile: "/nonexistent", KeyVar: "X"}
 }
+
+func TestCompleteReportsCacheTokens(t *testing.T) {
+	const body = `{"id":"m1","type":"message","role":"assistant","model":"claude-sonnet-5-5",
+	 "content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn",
+	 "usage":{"input_tokens":12,"output_tokens":4,"cache_creation_input_tokens":700,"cache_read_input_tokens":300}}`
+	srv, _ := captureServer(t, body)
+	defer srv.Close()
+	resp, err := NewWithKey(srv.URL, "sk-test").Complete(context.Background(), llm.Request{
+		Tag: "eval", Model: "claude-sonnet-5-5", MaxTokens: 50,
+		Messages: []llm.Message{{Role: "user", Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.InTokens != 12 || resp.CacheWriteTokens != 700 || resp.CacheReadTokens != 300 {
+		t.Fatalf("resp = %+v, want in 12, cache write 700, cache read 300", resp)
+	}
+}

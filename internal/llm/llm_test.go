@@ -52,3 +52,59 @@ func TestRegistryDispatch(t *testing.T) {
 		t.Fatal("unknown provider must fail")
 	}
 }
+
+func fp(v float64) *float64 { return &v }
+
+func TestPriceCostOfCountsCacheTokens(t *testing.T) {
+	p := Price{InPerM: 3, OutPerM: 15, CacheWritePerM: fp(3.75), CacheReadPerM: fp(0.30)}
+	got, err := p.CostOf(Response{InTokens: 1_000_000, OutTokens: 1_000_000, CacheWriteTokens: 2_000_000, CacheReadTokens: 10_000_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := 3.0 + 15.0 + 7.5 + 3.0; got < want-1e-9 || got > want+1e-9 {
+		t.Fatalf("cost = %v, want %v", got, want)
+	}
+}
+
+func TestPriceCostOfFailsClosedWithoutCacheRate(t *testing.T) {
+	tests := []struct {
+		name string
+		p    Price
+		r    Response
+	}{
+		{"cache write, no write rate", Price{InPerM: 1, OutPerM: 2, CacheReadPerM: fp(0.1)}, Response{CacheWriteTokens: 1}},
+		{"cache read, no read rate", Price{InPerM: 1, OutPerM: 2, CacheWritePerM: fp(1.25)}, Response{CacheReadTokens: 1}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tc.p.CostOf(tc.r); !errors.Is(err, ErrUnknownModel) {
+				t.Fatalf("err = %v, want ErrUnknownModel", err)
+			}
+		})
+	}
+}
+
+func TestPriceCostOfZeroCacheRateIsFreeNotMissing(t *testing.T) {
+	p := Price{InPerM: 1, OutPerM: 2, CacheReadPerM: fp(0)}
+	got, err := p.CostOf(Response{CacheReadTokens: 5_000_000})
+	if err != nil || got != 0 {
+		t.Fatalf("cost = %v, err = %v, want a free cache read", got, err)
+	}
+}
+
+func TestPriceCostOfWithoutCacheTokensNeedsNoCacheRate(t *testing.T) {
+	p := Price{InPerM: 1, OutPerM: 2}
+	got, err := p.CostOf(Response{InTokens: 1_000_000, OutTokens: 500_000})
+	if err != nil || got != 2 {
+		t.Fatalf("cost = %v, err = %v, want 2", got, err)
+	}
+}
+
+func TestPriceMaxInPerM(t *testing.T) {
+	if got := (Price{InPerM: 3}).MaxInPerM(); got != 3 {
+		t.Errorf("no cache rates: %v", got)
+	}
+	if got := (Price{InPerM: 3, CacheWritePerM: fp(3.75), CacheReadPerM: fp(0.3)}).MaxInPerM(); got != 3.75 {
+		t.Errorf("write rate above input: %v", got)
+	}
+}

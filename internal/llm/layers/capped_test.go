@@ -185,3 +185,56 @@ func TestCappedRejectsMaxTokensBelowOne(t *testing.T) {
 		}
 	}
 }
+
+func fp(v float64) *float64 { return &v }
+
+var cachePrices = map[string]llm.Price{"flash": {InPerM: 1, OutPerM: 2, CacheWritePerM: fp(1.25), CacheReadPerM: fp(0.1)}}
+
+func TestCappedSettlesCacheTokensAtCacheRates(t *testing.T) {
+	l := ledger.Open(t.TempDir(), time.Second)
+	s := &stub.Stub{Reply: func(r llm.Request) (llm.Response, error) {
+		return llm.Response{Text: "ok", InTokens: 1_000_000, OutTokens: 500_000, CacheWriteTokens: 2_000_000, CacheReadTokens: 10_000_000, Model: r.Model}, nil
+	}}
+	c := Capped{Next: s, L: l, CapUSD: 50, Prices: cachePrices}
+	resp, err := c.Complete(context.Background(), req())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := 1.0 + 1.0 + 2.5 + 1.0; resp.CostUSD < want-1e-9 || resp.CostUSD > want+1e-9 {
+		t.Fatalf("cost = %v, want %v (in + out + cache write + cache read)", resp.CostUSD, want)
+	}
+	tot, _ := l.MonthTotal(time.Now())
+	if tot.USD != resp.CostUSD || tot.Open != 0 || tot.Settled != 1 {
+		t.Fatalf("ledger = %+v, want the cache-inclusive cost settled", tot)
+	}
+}
+
+func TestCappedUnpriceableCacheTokensFailClosedAtWorstCase(t *testing.T) {
+	l := ledger.Open(t.TempDir(), time.Second)
+	s := &stub.Stub{Reply: func(r llm.Request) (llm.Response, error) {
+		return llm.Response{Text: "ok", InTokens: 10, OutTokens: 5, CacheReadTokens: 1000, Model: r.Model}, nil
+	}}
+	c := Capped{Next: s, L: l, CapUSD: 50, Prices: prices} // prices has no cache rates
+	resp, err := c.Complete(context.Background(), req())
+	if !errors.Is(err, llm.ErrUnknownModel) {
+		t.Fatalf("err = %v, want ErrUnknownModel", err)
+	}
+	if resp.Text != "" {
+		t.Fatalf("an unpriceable response must not be returned: %+v", resp)
+	}
+	tot, _ := l.MonthTotal(time.Now())
+	if tot.Open != 0 || tot.Settled != 1 || tot.USD <= 0 {
+		t.Fatalf("ledger = %+v, want the call settled at its worst case, not free and not left open", tot)
+	}
+}
+
+func TestCappedWorstCaseCoversACacheWriteRateAboveInput(t *testing.T) {
+	l := ledger.Open(t.TempDir(), time.Second)
+	// Cap sits between the worst case at the plain input rate and at the cache
+	// write rate; a reserve priced only at InPerM would wrongly pass.
+	p := map[string]llm.Price{"flash": {InPerM: 1, OutPerM: 0, CacheWritePerM: fp(1000)}}
+	c := Capped{Next: &stub.Stub{}, L: l, CapUSD: 0.01, Prices: p}
+	if _, err := c.Complete(context.Background(), req()); !errors.Is(err, llm.ErrCapExceeded) {
+		t.Fatalf("err = %v, want ErrCapExceeded", err)
+	}
+}

@@ -14,7 +14,9 @@ import (
 // settles the actual cost. A call that returns an error settles as unbilled,
 // unless the error is a *llm.TransportError with Status 0: that is a timeout
 // or a dropped connection, the request may have been billed upstream, so its
-// reserve is left open and counts at worst case.
+// reserve is left open and counts at worst case until the ledger reclaims it
+// after its orphan age. A response whose cache tokens have no configured price
+// is settled at the worst case and refused.
 type Capped struct {
 	Next   llm.Provider
 	L      *ledger.Ledger
@@ -48,7 +50,10 @@ func (c Capped) Complete(ctx context.Context, req llm.Request) (llm.Response, er
 	if !ok {
 		return llm.Response{}, fmt.Errorf("%w: %q", llm.ErrUnknownModel, req.Model)
 	}
-	worst := price.Cost(EstimateInputTokens(req), req.MaxTokens)
+	// Input is bounded at the highest rate any input token can bill at, so a
+	// cache-write rate above the plain input rate cannot push the actual cost
+	// past the reserve.
+	worst := llm.Price{InPerM: price.MaxInPerM(), OutPerM: price.OutPerM}.Cost(EstimateInputTokens(req), req.MaxTokens)
 	r, err := c.L.Reserve(req.Tag, req.Model, worst, c.CapUSD)
 	if err != nil {
 		return llm.Response{}, err
@@ -66,11 +71,21 @@ func (c Capped) Complete(ctx context.Context, req llm.Request) (llm.Response, er
 		}
 		return llm.Response{}, callErr
 	}
-	resp.CostUSD = price.Cost(resp.InTokens, resp.OutTokens)
+	cost, perr := price.CostOf(resp)
+	if perr != nil {
+		// The call was billed but cannot be priced. Settle it at the worst
+		// case so it neither stays open to be reclaimed as an orphan nor
+		// counts as free, and refuse the response.
+		if serr := c.L.SettleCache(r, resp.InTokens, resp.OutTokens, resp.CacheWriteTokens, resp.CacheReadTokens, worst, false); serr != nil {
+			return llm.Response{}, fmt.Errorf("%w (and settle failed: %v)", perr, serr)
+		}
+		return llm.Response{}, perr
+	}
+	resp.CostUSD = cost
 	if resp.Model == "" {
 		resp.Model = req.Model
 	}
-	if err := c.L.Settle(r, resp.InTokens, resp.OutTokens, resp.CostUSD, false); err != nil {
+	if err := c.L.SettleCache(r, resp.InTokens, resp.OutTokens, resp.CacheWriteTokens, resp.CacheReadTokens, resp.CostUSD, false); err != nil {
 		return llm.Response{}, fmt.Errorf("llm: call succeeded but settle failed (reserve stays at worst case): %w", err)
 	}
 	return resp, nil

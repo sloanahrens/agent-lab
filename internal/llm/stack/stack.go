@@ -22,8 +22,9 @@ func New(cfg config.Config, bases map[string]llm.Provider) llm.Provider {
 	}
 	var p llm.Provider = reg
 	p = layers.Capped{
-		Next:   p,
-		L:      ledger.Open(cfg.StateDir(), time.Duration(cfg.LockWaitMs)*time.Millisecond),
+		Next: p,
+		L: ledger.Open(cfg.StateDir(), time.Duration(cfg.LockWaitMs)*time.Millisecond).
+			WithOrphanAfter(time.Duration(cfg.OrphanAfterSec) * time.Second),
 		CapUSD: cfg.CapUSD,
 		Prices: cfg.Prices,
 	}

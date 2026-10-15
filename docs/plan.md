@@ -30,7 +30,7 @@
 | Per-call timeout | 120 s |
 | Retries | 3 retries (4 attempts), backoff base 500 ms doubling to a max of 8 s, full jitter |
 | Lock wait | 3 s, then `ErrLedgerBusy` |
-| Orphan window | 180 s (call timeout + 60 s). Used only to flag stale reserves in `reconcile`; they still count at worst case. |
+| Orphan window | 180 s (call timeout + 60 s). A reserve open longer than this with no settle counts at worst case until `Reserve` appends a `reclaim` line for it; after that it stops counting. A late settle still counts. |
 | Worst-case input estimate | `total UTF-8 bytes of system + messages + 256` tokens, the 256 covering role markers and template overhead (overestimate; every token is at least one byte) |
 | Rubric text | In Task 11. |
 

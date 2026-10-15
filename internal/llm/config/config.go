@@ -103,6 +103,11 @@ func (c Config) Validate() error {
 			math.IsNaN(p.OutPerM) || math.IsInf(p.OutPerM, 0) || p.OutPerM < 0 {
 			return fmt.Errorf("price for %q must be finite and >= 0, got in_per_m %v out_per_m %v", model, p.InPerM, p.OutPerM)
 		}
+		for _, r := range []*float64{p.CacheWritePerM, p.CacheReadPerM} {
+			if r != nil && (math.IsNaN(*r) || math.IsInf(*r, 0) || *r < 0) {
+				return fmt.Errorf("cache price for %q must be finite and >= 0, got %v", model, *r)
+			}
+		}
 	}
 	for name, t := range c.Tiers {
 		if _, ok := c.Providers[t.Provider]; !ok {
