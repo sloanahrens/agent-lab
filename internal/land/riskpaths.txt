@@ -5,6 +5,8 @@
 internal/llm/ledger/**
 internal/llm/layers/capped.go
 internal/llm/layers/approved.go
+internal/llm/layers/tiered.go
+internal/llm/stack/stack.go
 internal/llm/config/**
 internal/llm/anthropic/**
 config/llm.json
