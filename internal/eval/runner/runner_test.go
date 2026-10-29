@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
 	"github.com/sloanahrens/agent-lab/internal/eval/omrun"
@@ -224,14 +225,29 @@ func TestLimit(t *testing.T) {
 func TestParallelBound(t *testing.T) {
 	f := newFake()
 	// Hold every review until three are in flight at once, so the bound is
-	// reached by construction rather than by luck of timing.
+	// reached by construction rather than by luck of timing. A runner that
+	// dispatches fewer than three never fills the barrier; instead of blocking
+	// forever on the channel the reviews give up when this context expires and
+	// the barrier says how many it did not reach.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	var arrived atomic.Int32
 	allIn := make(chan struct{})
+	var opened, reported sync.Once
+	release := func() { opened.Do(func() { close(allIn) }) }
 	f.onReview = func(corpus.Case) {
 		if arrived.Add(1) == 3 {
-			close(allIn)
+			release()
+			return
 		}
-		<-allIn
+		select {
+		case <-allIn:
+		case <-ctx.Done():
+			reported.Do(func() {
+				t.Errorf("fewer than 3 reviews in flight: the runner dispatched fewer than 3 concurrent reviews, so the barrier was never reached")
+			})
+			release()
+		}
 	}
 	o := f.opts(t, 9)
 	o.Parallel = 3
