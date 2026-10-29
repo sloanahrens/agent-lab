@@ -10,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
 	"github.com/sloanahrens/agent-lab/internal/eval/omrun"
@@ -222,44 +221,121 @@ func TestLimit(t *testing.T) {
 	}
 }
 
+// gate holds each review until want reviews are in flight at once, so the
+// concurrency bound is reached by construction rather than by the luck of
+// scheduling. It never waits on a clock: it gives up, saying why, when the run
+// itself shows the gate can never fill — the run's Parallel is below the gate's
+// target, or the run's context is cancelled. A run that cannot fill the gate
+// therefore fails with a readable message instead of hanging until the go test
+// deadline, and load cannot trip a timer into a false failure.
+type gate struct {
+	want     int
+	arrived  atomic.Int32
+	released sync.Once
+	open     chan struct{}
+	stops    chan string // first give-up message, buffered for the reviewers
+}
+
+func newGate(want int) *gate {
+	return &gate{want: want, open: make(chan struct{}), stops: make(chan string, 1)}
+}
+
+func (g *gate) release() { g.released.Do(func() { close(g.open) }) }
+
+// await parks the calling review, arrival n of the gate, until want reviews are
+// in flight. parallel is the run's own bound: below the gate's target the
+// remaining arrivals can never come.
+func (g *gate) await(ctx context.Context, n int32, parallel int) {
+	if int(n) >= g.want {
+		g.release()
+		return
+	}
+	if parallel < g.want {
+		g.giveUp(fmt.Sprintf("the run is bounded to Parallel=%d", parallel))
+		return
+	}
+	if ctx.Err() != nil {
+		g.giveUp("the run was cancelled")
+		return
+	}
+	select {
+	case <-g.open:
+	case <-ctx.Done():
+		g.giveUp("the run was cancelled")
+	}
+}
+
+func (g *gate) giveUp(reason string) {
+	select {
+	case g.stops <- fmt.Sprintf("fewer than %d reviews in flight: %s", g.want, reason):
+	default:
+	}
+	g.release()
+}
+
 func TestParallelBound(t *testing.T) {
+	// Each review parks in a gate of three, so the bound is reached by
+	// construction rather than by the luck of scheduling. The gate reports
+	// instead of blocking when the run shows it can never fill: mutate
+	// Parallel to 2 below and this fails in milliseconds with "fewer than 3
+	// reviews in flight: the run is bounded to Parallel=2" rather than hanging
+	// on a channel until the deadline.
+	for _, tc := range []struct {
+		name     string
+		parallel int
+		cancelAt int32  // cancel the run once this many reviews arrived; 0 never
+		wantErr  error  // the error Run must return
+		wantStop string // the report the gate must make, "" for none
+	}{
+		{name: "reaches the bound", parallel: 3},
+		{name: "bound below the gate reports instead of hanging", parallel: 2,
+			wantStop: "fewer than 3 reviews in flight: the run is bounded to Parallel=2"},
+		{name: "cancelled run releases the gate", parallel: 3, cancelAt: 2,
+			wantErr:  context.Canceled,
+			wantStop: "fewer than 3 reviews in flight: the run was cancelled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake()
+			g := newGate(3)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel() // cancel after Run returns; reviews hold ctx
+			f.onReview = func(corpus.Case) {
+				n := g.arrived.Add(1)
+				if tc.cancelAt > 0 && n == tc.cancelAt {
+					cancel()
+				}
+				g.await(ctx, n, tc.parallel)
+			}
+			o := f.opts(t, 9)
+			o.Parallel = tc.parallel
+			if _, err := Run(ctx, o); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err %v, want %v", err, tc.wantErr)
+			}
+			select {
+			case got := <-g.stops:
+				if tc.wantStop == "" {
+					t.Fatalf("gate gave up: %q", got)
+				}
+				if !strings.Contains(got, tc.wantStop) {
+					t.Fatalf("gate reported %q, want %q", got, tc.wantStop)
+				}
+			default:
+				if tc.wantStop != "" {
+					t.Fatalf("gate never reported %q", tc.wantStop)
+				}
+			}
+			if tc.wantStop != "" {
+				return // a gate that never filled says nothing about the bound
+			}
+			if m := f.max.Load(); m > 3 || m < 2 {
+				t.Fatalf("max concurrency %d, want 2..3", m)
+			}
+		})
+	}
+	// Parallel=1 must never overlap reviews.
 	f := newFake()
-	// Hold every review until three are in flight at once, so the bound is
-	// reached by construction rather than by luck of timing. A runner that
-	// dispatches fewer than three never fills the barrier; instead of blocking
-	// forever on the channel the reviews give up when this context expires and
-	// the barrier says how many it did not reach.
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	var arrived atomic.Int32
-	allIn := make(chan struct{})
-	var opened, reported sync.Once
-	release := func() { opened.Do(func() { close(allIn) }) }
-	f.onReview = func(corpus.Case) {
-		if arrived.Add(1) == 3 {
-			release()
-			return
-		}
-		select {
-		case <-allIn:
-		case <-ctx.Done():
-			reported.Do(func() {
-				t.Errorf("fewer than 3 reviews in flight: the runner dispatched fewer than 3 concurrent reviews, so the barrier was never reached")
-			})
-			release()
-		}
-	}
-	o := f.opts(t, 9)
-	o.Parallel = 3
-	if _, err := Run(context.Background(), o); err != nil {
-		t.Fatal(err)
-	}
-	if m := f.max.Load(); m > 3 || m < 2 {
-		t.Fatalf("max concurrency %d, want 2..3", m)
-	}
-	f = newFake()
 	f.onReview = func(corpus.Case) { runtime.Gosched() }
-	o = f.opts(t, 4)
+	o := f.opts(t, 4)
 	if _, err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
