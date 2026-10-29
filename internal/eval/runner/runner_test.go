@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
 	"github.com/sloanahrens/agent-lab/internal/eval/omrun"
@@ -221,13 +222,20 @@ func TestLimit(t *testing.T) {
 	}
 }
 
+// gateBudget is a backstop, not a wait: a correct runner fills the gate in
+// microseconds, so it is reached only when the runner has stopped dispatching
+// with reviews still parked. Nothing else can show that, because Run cannot
+// return while those reviews hold; the bound turns that hang into a readable
+// failure. Load would have to stall three dispatches for this long to trip it.
+const gateBudget = 30 * time.Second
+
 // gate holds each review until want reviews are in flight at once, so the
 // concurrency bound is reached by construction rather than by the luck of
-// scheduling. It never waits on a clock: it gives up, saying why, when the run
-// itself shows the gate can never fill — the run's Parallel is below the gate's
-// target, or the run's context is cancelled. A run that cannot fill the gate
-// therefore fails with a readable message instead of hanging until the go test
-// deadline, and load cannot trip a timer into a false failure.
+// scheduling. It gives up, saying why, when the run shows the gate can never
+// fill: the run's Parallel is below the gate's target, the run's context is
+// cancelled, or the gate stays short for gateBudget. A run that cannot fill the
+// gate therefore fails with a readable message instead of hanging until the go
+// test deadline.
 type gate struct {
 	want     int
 	arrived  atomic.Int32
@@ -262,6 +270,8 @@ func (g *gate) await(ctx context.Context, n int32, parallel int) {
 	case <-g.open:
 	case <-ctx.Done():
 		g.giveUp("the run was cancelled")
+	case <-time.After(gateBudget):
+		g.giveUp(fmt.Sprintf("the run dispatched no further review within %s", gateBudget))
 	}
 }
 
@@ -276,10 +286,10 @@ func (g *gate) giveUp(reason string) {
 func TestParallelBound(t *testing.T) {
 	// Each review parks in a gate of three, so the bound is reached by
 	// construction rather than by the luck of scheduling. The gate reports
-	// instead of blocking when the run shows it can never fill: mutate
-	// Parallel to 2 below and this fails in milliseconds with "fewer than 3
-	// reviews in flight: the run is bounded to Parallel=2" rather than hanging
-	// on a channel until the deadline.
+	// instead of blocking when it can never fill: mutate Parallel to 2 below
+	// and this fails in milliseconds with "fewer than 3 reviews in flight: the
+	// run is bounded to Parallel=2" rather than hanging until the deadline. A
+	// runner that stops short at Parallel=3 is caught by gateBudget.
 	for _, tc := range []struct {
 		name     string
 		parallel int
