@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/anthropics/anthropic-sdk-go/option"
+
 	"github.com/sloanahrens/agent-lab/internal/llm"
 	"github.com/sloanahrens/agent-lab/internal/llm/config"
 )
@@ -39,6 +41,58 @@ func TestCompleteMapsRequestAndUsage(t *testing.T) {
 	}
 	if gotAuth != "sk-test" || gotPath != "/v1/messages" {
 		t.Fatalf("auth=%q path=%q", gotAuth, gotPath)
+	}
+}
+
+// roundTripperFunc lets a test serve the SDK's request in-process and record
+// it, without touching a package-level transport.
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// TestNewWithKeyIgnoresTheEnvironment pins option.WithoutEnvironmentDefaults:
+// the SDK would otherwise autoload ANTHROPIC_API_KEY and ANTHROPIC_BASE_URL, a
+// key and endpoint path outside internal/llm/config. With an empty base URL the
+// request must still go to the SDK's production host carrying the key passed
+// in, not the environment's. The client is handed a transport of the test's own,
+// so no request can reach another transport and nothing leaves the process.
+func TestNewWithKeyIgnoresTheEnvironment(t *testing.T) {
+	const productionHost = "api.anthropic.com"
+	t.Setenv("ANTHROPIC_BASE_URL", "http://env-decoy.invalid")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-from-the-environment")
+
+	var calls int
+	var host, apiKey string
+	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		host, apiKey = req.URL.Host, req.Header.Get("x-api-key")
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(okBody)),
+			Request:    req,
+		}, nil
+	})
+	p := newWithOptions("", "sk-test", option.WithHTTPClient(&http.Client{Transport: rt}))
+
+	resp, err := p.Complete(context.Background(), llm.Request{
+		Model: "claude-sonnet-5-5", MaxTokens: 5,
+		Messages: []llm.Message{{Role: "user", Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Text != "hello" {
+		t.Fatalf("resp = %+v", resp)
+	}
+	if calls != 1 {
+		t.Fatalf("%d requests reached the test transport, want 1", calls)
+	}
+	if host != productionHost {
+		t.Fatalf("request host = %q, want %q (ANTHROPIC_BASE_URL must not reach the client)", host, productionHost)
+	}
+	if apiKey != "sk-test" {
+		t.Fatalf("x-api-key = %q, want sk-test (ANTHROPIC_API_KEY must not reach the client)", apiKey)
 	}
 }
 

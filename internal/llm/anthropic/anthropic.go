@@ -31,6 +31,14 @@ func New(p config.ProviderCfg) (llm.Provider, error) {
 // NewWithKey builds a provider with an explicit base URL and key. An empty
 // base URL leaves the SDK's production default in place.
 func NewWithKey(baseURL, key string) llm.Provider {
+	return newWithOptions(baseURL, key)
+}
+
+// newWithOptions is the body of NewWithKey with room for extra request
+// options, appended after the provider's own so they take precedence. It
+// exists as a seam: a test can hand the client its own HTTP client instead of
+// swapping a package-level variable, and no request leaves the process.
+func newWithOptions(baseURL, key string, extra ...option.RequestOption) llm.Provider {
 	opts := []option.RequestOption{
 		option.WithAPIKey(key),
 		// The SDK would otherwise autoload ANTHROPIC_API_KEY/ANTHROPIC_BASE_URL
@@ -43,6 +51,7 @@ func NewWithKey(baseURL, key string) llm.Provider {
 	if baseURL != "" {
 		opts = append(opts, option.WithBaseURL(baseURL))
 	}
+	opts = append(opts, extra...)
 	return &provider{client: sdk.NewClient(opts...)}
 }
 
