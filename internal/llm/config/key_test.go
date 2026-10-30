@@ -40,6 +40,39 @@ func TestRepoConfigClaudeProviderFailsClosed(t *testing.T) {
 	}
 }
 
+// TestReadKeyEmptyValueFailsClosed pins the fail-closed contract for an empty
+// assignment. A line that assigns the variable nothing, bare and in either quote
+// style, must not be read as found: it returns ErrNoKey, never ("", nil), and it is
+// the deciding assignment, so a later line holding a real value is not reached.
+func TestReadKeyEmptyValueFailsClosed(t *testing.T) {
+	const keyVar = "DEEPSEEK_API_KEY"
+	laterValue := keyVar + "=sk-real\n"
+	for _, tc := range []struct {
+		name string
+		file string
+	}{
+		{"bare assignment", keyVar + "=\n"},
+		{"double quoted empty", keyVar + "=\"\"\n"},
+		{"single quoted empty", keyVar + "=''\n"},
+		{"empty then real value", keyVar + "=\n" + laterValue},
+		{"double quoted empty then real value", keyVar + "=\"\"\n" + laterValue},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := filepath.Join(t.TempDir(), "k.env")
+			if err := os.WriteFile(f, []byte(tc.file), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := ReadKey(ProviderCfg{KeyFile: f, KeyVar: keyVar})
+			if !errors.Is(err, llm.ErrNoKey) {
+				t.Fatalf("ReadKey = (%q, %v), want an empty key and ErrNoKey", got, err)
+			}
+			if got != "" {
+				t.Fatalf("ReadKey = %q, want an empty string", got)
+			}
+		})
+	}
+}
+
 func TestReadKeyFailsClosed(t *testing.T) {
 	for name, p := range map[string]ProviderCfg{
 		"missing file": {KeyFile: "/nonexistent/k.env", KeyVar: "X"},
