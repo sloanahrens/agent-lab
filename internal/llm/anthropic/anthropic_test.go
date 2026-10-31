@@ -96,6 +96,35 @@ func TestNewWithKeyIgnoresTheEnvironment(t *testing.T) {
 	}
 }
 
+// TestExtraOptionsTakePrecedence pins the order in newWithOptions: the extra
+// options are appended after the provider's own, so an extra WithBaseURL wins
+// over the baseURL argument. The request must go to the extra's host. The
+// transport is the test's own, so nothing leaves the process.
+func TestExtraOptionsTakePrecedence(t *testing.T) {
+	var host string
+	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		host = req.URL.Host
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(okBody)),
+			Request:    req,
+		}, nil
+	})
+	p := newWithOptions("http://base.invalid", "sk-test",
+		option.WithHTTPClient(&http.Client{Transport: rt}),
+		option.WithBaseURL("http://extra.invalid"))
+
+	if _, err := p.Complete(context.Background(), llm.Request{
+		Model: "m", MaxTokens: 5, Messages: []llm.Message{{Role: "user", Text: "x"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if host != "extra.invalid" {
+		t.Fatalf("request host = %q, want extra.invalid (an extra option must win over the baseURL argument)", host)
+	}
+}
+
 // captureServer runs one request against a stub endpoint and returns the
 // request body the provider sent.
 func captureServer(t *testing.T, respBody string) (*httptest.Server, *[]byte) {
