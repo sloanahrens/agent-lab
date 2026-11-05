@@ -49,30 +49,97 @@ func DefaultRules() []Rule {
 
 var (
 	homePathPattern = regexp.MustCompile(`[/](?:Users|home)/[A-Za-z0-9._-]+`)
-	emailPattern    = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+	// emailPattern requires a last label of at least two letters that starts
+	// with a letter, so a@b.c, a@x.1 and a census label such as x@pkg.F are not
+	// addresses at all.
+	emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 )
 
 func hasHomePath(line string) bool {
 	return homePathPattern.MatchString(line)
 }
 
-// hasRealEmail reports an email address that is not reserved for
-// documentation: an example. domain, or a .test or .invalid domain.
+// documentedDomains are reserved for documentation. They are matched on whole
+// labels: a domain equal to one, or ending in a dot and one, is exempt, so
+// example.com.evil.io, example.com-x.io and notexample.com are still findings.
+var documentedDomains = []string{"example.com", "example.org", "example.net"}
+
+// reservedLastLabels are the final labels of names reserved for documentation,
+// testing and the local host. A domain ending in one is exempt, so
+// host.example is not a finding and host.example.com.evil.io is.
+var reservedLastLabels = map[string]bool{
+	"invalid":   true,
+	"example":   true,
+	"test":      true,
+	"localhost": true,
+}
+
+// agentDomain is the domain agent identities use in this town.
+const agentDomain = "gastown.local"
+
+// hasRealEmail reports an email address that identifies a person. An address is
+// exempt when its domain is reserved for documentation, when its last label is
+// reserved, when it is an agent identity on the town's domain, or when it is
+// the one ssh-remote shape: the user is exactly git and a path character comes
+// right after the colon. Every other address-shaped string, a prose address
+// followed by a colon included, is a finding.
 func hasRealEmail(line string) bool {
-	for _, addr := range emailPattern.FindAllString(line, -1) {
+	for _, loc := range emailPattern.FindAllStringIndex(line, -1) {
+		addr := line[loc[0]:loc[1]]
 		at := strings.LastIndex(addr, "@")
 		if at < 0 {
 			continue
 		}
-		domain := strings.ToLower(addr[at+1:])
-		if strings.HasPrefix(domain, "example.") ||
-			strings.HasSuffix(domain, ".test") ||
-			strings.HasSuffix(domain, ".invalid") {
+		if isSSHRemote(addr[:at], line, loc[1]) {
+			continue
+		}
+		if isReservedDomain(strings.ToLower(addr[at+1:])) {
 			continue
 		}
 		return true
 	}
 	return false
+}
+
+// isSSHRemote reports the one colon form the email rule exempts: the user is
+// exactly git and a path character comes right after the colon, as in a
+// service-account remote. A different user, a space after the colon or the end
+// of the line is a finding.
+func isSSHRemote(user, line string, end int) bool {
+	return strings.EqualFold(user, "git") &&
+		end < len(line) && line[end] == ':' &&
+		end+1 < len(line) && pathCharacter(line[end+1])
+}
+
+// pathCharacter reports whether c can start the path of an ssh remote. A space,
+// a quotation mark or a control byte ends the address in prose instead.
+func pathCharacter(c byte) bool {
+	if c <= ' ' || c == 0x7f {
+		return false
+	}
+	switch c {
+	case '"', '\'', '`':
+		return false
+	}
+	return true
+}
+
+// isReservedDomain reports whether domain, already lower-cased, is reserved:
+// equal to a documentation domain or a subdomain of one, ending in a reserved
+// last label, or equal to the agent domain or a subdomain of it. Labels are
+// compared whole, so a name that merely contains example, test or the agent
+// domain is not reserved.
+func isReservedDomain(domain string) bool {
+	labels := strings.Split(domain, ".")
+	if reservedLastLabels[labels[len(labels)-1]] {
+		return true
+	}
+	for _, reserved := range documentedDomains {
+		if domain == reserved || strings.HasSuffix(domain, "."+reserved) {
+			return true
+		}
+	}
+	return domain == agentDomain || strings.HasSuffix(domain, "."+agentDomain)
 }
 
 const (
@@ -107,6 +174,15 @@ func onGitHubURL(line string) bool {
 // words, so a seat such as crew/<name> and <name>-7fc hold the word <name>, and
 // <name>2x does not.
 var wordPattern = regexp.MustCompile(`[\p{L}\p{N}]+`)
+
+// isBlockedWord reports whether word is a blocked word on a line. The account
+// word on a GitHub URL line is a repository coordinate, not a person, so it is
+// not a finding there. Scan and ValidateAllow both use this test, so an excuse
+// is judged by the rule the scan actually reports.
+func isBlockedWord(word, line string, blocked map[string]bool) bool {
+	h := HashWord(word)
+	return blocked[h] && !(h == handleHash && onGitHubURL(line))
+}
 
 // Scan reads each path from fsys and returns the findings. rules are the shape
 // rules to run, blocked holds the hashes of the blocked words and allow lists
@@ -149,11 +225,9 @@ func Scan(fsys fs.FS, paths []string, rules []Rule, blocked map[string]bool, all
 				}
 			}
 			for _, word := range wordPattern.FindAllString(line, -1) {
-				h := HashWord(word)
-				if !blocked[h] || (h == handleHash && onGitHubURL(line)) {
-					continue
+				if isBlockedWord(word, line, blocked) {
+					add(Finding{Path: path, Line: i + 1, Rule: blockedRule}, line)
 				}
-				add(Finding{Path: path, Line: i + 1, Rule: blockedRule}, line)
 			}
 		}
 	}
@@ -265,9 +339,12 @@ func (a AllowEntry) malformed() string {
 
 // ValidateAllow returns one problem per allowlist entry that is not a complete
 // justification or that no longer excuses anything: a malformed entry, a path
-// that is not a tracked file, a line hash that matches no line of its file, or
-// a binary excuse for a file that is not binary.
-func ValidateAllow(fsys fs.FS, paths []string, allow []AllowEntry) []string {
+// that is not a tracked file, a line hash that matches no line of its file, a
+// line where the excused rule does not fire, or a binary excuse for a file
+// that is not binary. rules and blocked are the ones the scan runs, so a row
+// naming a rule the scan no longer reports is refused rather than left to
+// excuse nothing.
+func ValidateAllow(fsys fs.FS, paths []string, rules []Rule, blocked map[string]bool, allow []AllowEntry) []string {
 	var problems []string
 	for _, a := range allow {
 		if problem := a.malformed(); problem != "" {
@@ -291,9 +368,45 @@ func ValidateAllow(fsys fs.FS, paths []string, allow []AllowEntry) []string {
 		}
 		if !hasLineHash(data, a.LineHash) {
 			problems = append(problems, fmt.Sprintf("allowlist entry %q rule %q matches no line: the excused line has changed or is gone", a.Path, a.Rule))
+			continue
+		}
+		if !excuseFires(data, a.LineHash, a.Rule, rules, blocked) {
+			problems = append(problems, fmt.Sprintf("allowlist entry %q rule %q does not fire on the excused line: the row is stale", a.Path, a.Rule))
 		}
 	}
 	return problems
+}
+
+// excuseFires reports whether the named rule fires on a line whose content has
+// the given line hash. An excuse matches any line with that content, so one
+// such line is enough.
+func excuseFires(data []byte, lineHash, rule string, rules []Rule, blocked map[string]bool) bool {
+	for _, line := range strings.Split(string(data), "\n") {
+		if LineHash(line) == lineHash && ruleFires(rule, line, rules, blocked) {
+			return true
+		}
+	}
+	return false
+}
+
+// ruleFires reports whether the named rule reports a finding on line. The
+// blocked-word rule uses the same test as Scan, so a blocked-word row Scan
+// would need is still accepted; a rule the scan does not run never fires.
+func ruleFires(name, line string, rules []Rule, blocked map[string]bool) bool {
+	if name == blockedRule {
+		for _, word := range wordPattern.FindAllString(line, -1) {
+			if isBlockedWord(word, line, blocked) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, r := range rules {
+		if r.Name == name {
+			return r.Match != nil && r.Match(line)
+		}
+	}
+	return false
 }
 
 func containsPath(paths []string, path string) bool {
