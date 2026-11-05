@@ -139,7 +139,7 @@ func scanTree(t *testing.T, root string) []Finding {
 func scanRoot(t *testing.T, root string, rules []Rule, blocked map[string]bool, allow []AllowEntry) []Finding {
 	t.Helper()
 	paths := trackedPaths(t, root)
-	if problems := ValidateAllow(rootFS(root), paths, allow); len(problems) != 0 {
+	if problems := ValidateAllow(rootFS(root), paths, rules, blocked, allow); len(problems) != 0 {
 		t.Fatalf("allowlist: %s", strings.Join(problems, "; "))
 	}
 	findings, err := Scan(rootFS(root), paths, rules, blocked, allow)

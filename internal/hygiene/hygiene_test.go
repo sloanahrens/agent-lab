@@ -15,6 +15,13 @@ const (
 	plantedHandle = "slo" + "anahrens"
 )
 
+// planted joins pieces into a fixture value. Every address, home path and
+// blocked word in these tests is built this way, so no line of this file
+// forms the shape it plants and the tree scan never flags the tests.
+func planted(pieces ...string) string {
+	return strings.Join(pieces, "")
+}
+
 // scanLine scans one line of an in-memory file and returns its findings.
 func scanLine(t *testing.T, line string, rules []Rule, blocked map[string]bool) []Finding {
 	t.Helper()
@@ -216,12 +223,15 @@ func TestScanRefusesUnjudgeableInput(t *testing.T) {
 }
 
 func TestAllowlistIsValid(t *testing.T) {
+	home := "// /ho" + "me/placeholder"
+	blockedWordLine := "// " + plantedName
 	files := fstest.MapFS{
-		"a.go":     &fstest.MapFile{Data: []byte("package a\n// home\n")},
+		"a.go":     &fstest.MapFile{Data: []byte("package a\n" + home + "\n" + blockedWordLine + "\n")},
 		"logo.bin": &fstest.MapFile{Data: []byte("\x00\x01")},
 	}
 	paths := []string{"a.go", "logo.bin"}
-	hash := LineHash("// home")
+	blocked := map[string]bool{HashWord(plantedName): true}
+	hash := LineHash(home)
 	tests := []struct {
 		name  string
 		allow []AllowEntry
@@ -266,6 +276,20 @@ func TestAllowlistIsValid(t *testing.T) {
 			want:  "matches no line",
 		},
 		{
+			name:  "row whose rule does not fire on its line is rejected",
+			allow: []AllowEntry{{Path: "a.go", Rule: "email", LineHash: hash, Reason: "placeholder"}},
+			want:  "does not fire",
+		},
+		{
+			name:  "row naming no known rule is rejected",
+			allow: []AllowEntry{{Path: "a.go", Rule: "no-such-rule", LineHash: hash, Reason: "placeholder"}},
+			want:  "does not fire",
+		},
+		{
+			name:  "blocked-word row whose word is on the line is accepted",
+			allow: []AllowEntry{{Path: "a.go", Rule: blockedRule, LineHash: LineHash(blockedWordLine), Reason: "fixture"}},
+		},
+		{
 			name:  "path matching no tracked file is rejected",
 			allow: []AllowEntry{{Path: "gone.go", Rule: "home-path", LineHash: hash, Reason: "placeholder"}},
 			want:  "matches no tracked file",
@@ -278,7 +302,7 @@ func TestAllowlistIsValid(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			problems := ValidateAllow(files, paths, tt.allow)
+			problems := ValidateAllow(files, paths, DefaultRules(), blocked, tt.allow)
 			if tt.want == "" {
 				if len(problems) != 0 {
 					t.Fatalf("problems = %v, want none", problems)
@@ -317,6 +341,131 @@ func TestShapeRules(t *testing.T) {
 		if want[f.Line] != f.Rule {
 			t.Errorf("finding %v, want rule %q on that line", f, want[f.Line])
 		}
+	}
+}
+
+// TestAnAddressFollowedByAColonInProseIsAFinding checks the email rule's exact
+// exemptions: documentation domains and reserved last labels matched on whole
+// labels, agent identities on the town's domain, and the one ssh-remote shape.
+// Every other address-shaped string is a finding, and a string whose last label
+// is not a real top-level label is not an address at all.
+func TestAnAddressFollowedByAColonInProseIsAFinding(t *testing.T) {
+	blocked := map[string]bool{HashWord(plantedName): true}
+	tests := []struct {
+		name      string
+		line      string
+		isFinding bool
+	}{
+		{"documentation .com", "mail " + planted("writer@", "example", ".com"), false},
+		{"documentation .org", "mail " + planted("writer@", "example", ".org"), false},
+		{"documentation .net", "mail " + planted("writer@", "example", ".net"), false},
+		{"a domain below a documentation domain", "mail " + planted("writer@", "build.example", ".com"), false},
+		{"a .test domain", "mail " + planted("writer@", "build", ".test"), false},
+		{"a .invalid domain", "mail " + planted("writer@", "build", ".invalid"), false},
+		{"a .localhost domain", "mail " + planted("writer@", "build", ".localhost"), false},
+		{"an example last label", "mail " + planted("a@", "x", ".example"), false},
+		{"a one-letter last label", "mail " + planted("a@", "b", ".c"), false},
+		{"a numeric last label", "mail " + planted("a@", "x", ".1"), false},
+		{"a one-letter census label", "run " + planted("x@", "pkg", ".F"), false},
+		{"a bare reserved name", "host" + ".example", false},
+		{"credentials in a URL", "url https://" + planted("user:password@", "127.0.0.1") + "/path", false},
+		{"an agent identity", "mail " + planted("writer@", "gastown", ".local"), false},
+		{"an agent identity below the agent domain", "mail " + planted("writer@", "crew.gastown", ".local"), false},
+		{"an ssh remote with a path", "clone " + planted("git@", "github", ".com") + ":owner/repo.git", false},
+		{"an address followed by a colon in prose", "contact " + planted("writer@", "acme", ".io") + ": now", true},
+		{"an ssh user with nothing after the colon", "remote " + planted("git@", "github", ".com") + ":", true},
+		{"an ssh user with a space after the colon", "remote " + planted("git@", "github", ".com") + ": next", true},
+		{"a non-git user on a remote", "clone " + planted("writer@", "github", ".com") + ":owner/repo.git", true},
+		{"a user ending in git on a remote", "clone " + planted("xgit@", "github", ".com") + ":owner/repo.git", true},
+		{"a user starting with git on a remote", "clone " + planted("gitx@", "github", ".com") + ":owner/repo.git", true},
+		{"a documentation domain with an evil suffix", "mail " + planted("a@", "example.com.evil", ".io"), true},
+		{"a documentation label inside an evil domain", "mail " + planted("a@", "example.evil", ".io"), true},
+		{"a domain that only contains example", "mail " + planted("a@", "notexample", ".com"), true},
+		{"a documentation domain with an evil hyphenated suffix", "mail " + planted("a@", "example.com-x", ".io"), true},
+		{"a reserved last label in the middle", "mail " + planted("a@", "x.invalid", ".io"), true},
+		{"a domain that only contains test", "mail " + planted("a@", "testing", ".io"), true},
+		{"a documentation label above an evil domain", "mail " + planted("a@", "host.example.com.evil", ".io"), true},
+		{"an agent domain with an evil suffix", "mail " + planted("a@", "gastown.local.evil", ".io"), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ruleNames(scanLine(t, tt.line, DefaultRules(), blocked))
+			want := []string(nil)
+			if tt.isFinding {
+				want = []string{"email"}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("rules = %v, want %v on the planted line", got, want)
+			}
+		})
+	}
+}
+
+// TestAllowedBlockedWordRowStillClearsItsFinding checks that the allowlist
+// validation added for shape rules does not refuse a blocked-word row: a row
+// with the excused line's hash and a reason clears that line's finding and no
+// other, and a row whose line changed, or whose reason is empty, is refused.
+func TestAllowedBlockedWordRowStillClearsItsFinding(t *testing.T) {
+	const excused = "keep " + plantedName
+	other := "other " + plantedName
+	files := fstest.MapFS{
+		"a.txt": &fstest.MapFile{Data: []byte(excused + "\n" + other + "\n")},
+	}
+	paths := []string{"a.txt"}
+	blocked := map[string]bool{HashWord(plantedName): true}
+	allow := []AllowEntry{{Path: "a.txt", Rule: blockedRule, LineHash: LineHash(excused), Reason: "fixture"}}
+
+	if problems := ValidateAllow(files, paths, DefaultRules(), blocked, allow); len(problems) != 0 {
+		t.Fatalf("problems = %v, want none: a valid blocked-word row must still excuse its line", problems)
+	}
+	findings, err := Scan(files, paths, DefaultRules(), blocked, allow)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	want := []Finding{{Path: "a.txt", Line: 2, Rule: blockedRule}}
+	if !reflect.DeepEqual(findings, want) {
+		t.Fatalf("findings = %v, want %v", findings, want)
+	}
+
+	changed := fstest.MapFS{
+		"a.txt": &fstest.MapFile{Data: []byte("changed " + plantedName + "\n" + other + "\n")},
+	}
+	problems := ValidateAllow(changed, paths, DefaultRules(), blocked, allow)
+	if len(problems) != 1 || !strings.Contains(problems[0], "matches no line") {
+		t.Fatalf("problems = %v, want one saying the excused line changed", problems)
+	}
+
+	emptyReason := []AllowEntry{{Path: "a.txt", Rule: blockedRule, LineHash: LineHash(excused), Reason: " "}}
+	problems = ValidateAllow(files, paths, DefaultRules(), blocked, emptyReason)
+	if len(problems) != 1 || !strings.Contains(problems[0], "has no reason") {
+		t.Fatalf("problems = %v, want one saying the reason is empty", problems)
+	}
+	if _, err := Scan(files, paths, DefaultRules(), blocked, emptyReason); err == nil {
+		t.Fatal("scan with an excuse that has no reason must fail")
+	}
+}
+
+// TestAStaleRowForAFixedLineIsRefusedEvenWhenTheLineIsStillThere checks that a
+// row is stale when its rule no longer fires on the excused line, even though
+// the line and its hash are unchanged.
+func TestAStaleRowForAFixedLineIsRefusedEvenWhenTheLineIsStillThere(t *testing.T) {
+	const line = "// /ho" + "me/placeholder"
+	files := fstest.MapFS{
+		"a.go": &fstest.MapFile{Data: []byte("package a\n" + line + "\n")},
+	}
+	paths := []string{"a.go"}
+	blocked := map[string]bool{HashWord(plantedName): true}
+	hash := LineHash(line)
+
+	stale := []AllowEntry{{Path: "a.go", Rule: "email", LineHash: hash, Reason: "placeholder"}}
+	problems := ValidateAllow(files, paths, DefaultRules(), blocked, stale)
+	if len(problems) != 1 || !strings.Contains(problems[0], "does not fire") {
+		t.Fatalf("problems = %v, want one saying the rule does not fire on the excused line", problems)
+	}
+
+	live := []AllowEntry{{Path: "a.go", Rule: "home-path", LineHash: hash, Reason: "placeholder"}}
+	if problems := ValidateAllow(files, paths, DefaultRules(), blocked, live); len(problems) != 0 {
+		t.Fatalf("problems = %v, want none for the rule that does fire", problems)
 	}
 }
 
