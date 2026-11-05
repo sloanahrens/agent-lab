@@ -1,0 +1,315 @@
+// Package hygiene holds the repository hygiene scan. It fails the build when
+// the operator's name, or a shape that identifies a person, reaches a tracked
+// file. The caller supplies the file system and the file list, so the package
+// never walks a directory and makes no network or town call.
+package hygiene
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io/fs"
+	"regexp"
+	"strings"
+)
+
+// Finding names the path, the line and the rule. Line is 0 for a finding on
+// the whole file, which is a binary file. It never carries the matched text,
+// so a finding cannot put a blocked word into a log or a failure message.
+type Finding struct {
+	Path string
+	Line int
+	Rule string
+}
+
+func (f Finding) String() string {
+	if f.Line == 0 {
+		return fmt.Sprintf("%s: rule %s", f.Path, f.Rule)
+	}
+	return fmt.Sprintf("%s:%d: rule %s", f.Path, f.Line, f.Rule)
+}
+
+// Rule is a shape rule: Match reports whether a line holds a shape that must
+// not be in the repository. Reason says why the rule exists; an allowlist
+// entry names the rule it excuses.
+type Rule struct {
+	Name   string
+	Reason string
+	Match  func(line string) bool
+}
+
+// DefaultRules returns the shape rules every scan runs.
+func DefaultRules() []Rule {
+	return []Rule{
+		{Name: "home-path", Reason: "a home directory path names the account it belongs to", Match: hasHomePath},
+		{Name: "email", Reason: "an email address identifies a person", Match: hasRealEmail},
+	}
+}
+
+var (
+	homePathPattern = regexp.MustCompile(`[/](?:Users|home)/[A-Za-z0-9._-]+`)
+	emailPattern    = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+)
+
+func hasHomePath(line string) bool {
+	return homePathPattern.MatchString(line)
+}
+
+// hasRealEmail reports an email address that is not reserved for
+// documentation: an example. domain, or a .test or .invalid domain.
+func hasRealEmail(line string) bool {
+	for _, addr := range emailPattern.FindAllString(line, -1) {
+		at := strings.LastIndex(addr, "@")
+		if at < 0 {
+			continue
+		}
+		domain := strings.ToLower(addr[at+1:])
+		if strings.HasPrefix(domain, "example.") ||
+			strings.HasSuffix(domain, ".test") ||
+			strings.HasSuffix(domain, ".invalid") {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+const (
+	// blockedRule is the rule name a blocked word reports.
+	blockedRule = "blocked-word"
+	// binaryRule is the rule name a tracked binary file reports.
+	binaryRule = "binary-file"
+)
+
+// handleHash is the SHA-256 of the GitHub account word that this repository's
+// module path and remote URLs carry. It is the one blocked word a GitHub URL
+// excuses. A name, an email or a home path on the same line is still a finding.
+const handleHash = "e935640741692c6145bec1cafb0069a99f90baa514bf2e3be6b0ce0c0836550c"
+
+// githubURLMarkers mark a line as holding a GitHub URL: a module path or an
+// SSH remote. The account word on such a line is a repository coordinate. The
+// SSH marker is built from pieces so the email rule does not match the marker
+// itself: a service-account remote is email-shaped but names no person.
+var githubURLMarkers = []string{"github.com/", "git" + "@github.com:"}
+
+func onGitHubURL(line string) bool {
+	for _, m := range githubURLMarkers {
+		if strings.Contains(line, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// wordPattern defines a whole word: a maximal run of Unicode letters and
+// digits. Every other character, underscore and hyphen included, separates
+// words, so a seat such as crew/<name> and <name>-7fc hold the word <name>, and
+// <name>2x does not.
+var wordPattern = regexp.MustCompile(`[\p{L}\p{N}]+`)
+
+// Scan reads each path from fsys and returns the findings. rules are the shape
+// rules to run, blocked holds the hashes of the blocked words and allow lists
+// the excuses. An unreadable path, an empty blocked set or a malformed excuse
+// is an error: the scan never reports a tree it could not read, or one it
+// cannot judge, as clean.
+func Scan(fsys fs.FS, paths []string, rules []Rule, blocked map[string]bool, allow []AllowEntry) ([]Finding, error) {
+	if len(blocked) == 0 {
+		return nil, fmt.Errorf("scan: blocked word set is empty")
+	}
+	for _, a := range allow {
+		if problem := a.malformed(); problem != "" {
+			return nil, fmt.Errorf("scan: %s", problem)
+		}
+	}
+	var findings []Finding
+	seen := make(map[Finding]bool)
+	add := func(f Finding, line string) {
+		if seen[f] || excused(allow, f, line) {
+			return
+		}
+		seen[f] = true
+		findings = append(findings, f)
+	}
+	for _, path := range paths {
+		data, err := fs.ReadFile(fsys, path)
+		if err != nil {
+			return nil, fmt.Errorf("scan %s: %w", path, err)
+		}
+		if bytes.IndexByte(data, 0) >= 0 {
+			// A NUL byte means binary. Its content is never hash-scanned: the
+			// file is a finding unless an excuse names its path.
+			add(Finding{Path: path, Rule: binaryRule}, "")
+			continue
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			for _, rule := range rules {
+				if rule.Match != nil && rule.Match(line) {
+					add(Finding{Path: path, Line: i + 1, Rule: rule.Name}, line)
+				}
+			}
+			for _, word := range wordPattern.FindAllString(line, -1) {
+				h := HashWord(word)
+				if !blocked[h] || (h == handleHash && onGitHubURL(line)) {
+					continue
+				}
+				add(Finding{Path: path, Line: i + 1, Rule: blockedRule}, line)
+			}
+		}
+	}
+	return findings, nil
+}
+
+// excused reports whether an allowlist entry covers finding f on a line with
+// the given text. A line excuse matches the exact line content by hash; a
+// binary excuse matches the whole file by path.
+func excused(allow []AllowEntry, f Finding, line string) bool {
+	for _, a := range allow {
+		if a.Path != f.Path || a.Rule != f.Rule {
+			continue
+		}
+		if a.LineHash == "" {
+			if f.Line == 0 {
+				return true
+			}
+			continue
+		}
+		if f.Line != 0 && a.LineHash == LineHash(line) {
+			return true
+		}
+	}
+	return false
+}
+
+// HashWord returns the lower-case hex SHA-256 of word, the form in which
+// blocked words are stored.
+func HashWord(word string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(word)))
+	return hex.EncodeToString(sum[:])
+}
+
+// LineHash returns the hex SHA-256 of a line's exact content, without its
+// newline. An allowlist line entry is keyed by this hash.
+func LineHash(line string) string {
+	sum := sha256.Sum256([]byte(line))
+	return hex.EncodeToString(sum[:])
+}
+
+// LoadBlocked reads one SHA-256 hex hash per line, ignoring blank lines and
+// lines starting with #. A malformed line, an unreadable file or an empty set
+// is an error.
+func LoadBlocked(fsys fs.FS, path string) (map[string]bool, error) {
+	data, err := fs.ReadFile(fsys, path)
+	if err != nil {
+		return nil, fmt.Errorf("load blocked %s: %w", path, err)
+	}
+	blocked := make(map[string]bool)
+	for i, raw := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if !isHash(line) {
+			return nil, fmt.Errorf("%s:%d: not a SHA-256 hex hash", path, i+1)
+		}
+		blocked[strings.ToLower(line)] = true
+	}
+	if len(blocked) == 0 {
+		return nil, fmt.Errorf("%s: no blocked hashes", path)
+	}
+	return blocked, nil
+}
+
+func isHash(s string) bool {
+	if len(s) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+// AllowEntry excuses one finding. Path is the exact tracked path and is
+// required: an entry with no path would excuse the rule everywhere. Reason is
+// mandatory. A line excuse (every rule but binary-file) carries LineHash, the
+// SHA-256 of the exact line it excuses, so it stops matching when the line
+// changes. A binary-file excuse carries no LineHash and excuses the whole file
+// by path, which is the only file-scoped excuse the scan allows.
+type AllowEntry struct {
+	Path     string
+	Rule     string
+	LineHash string
+	Reason   string
+}
+
+// malformed returns a problem for an entry that is not a complete, line-scoped
+// (or binary, path-scoped) justification, or "" for a well-formed entry.
+func (a AllowEntry) malformed() string {
+	switch {
+	case a.Path == "":
+		return "allowlist entry has no path: an empty path would excuse the rule everywhere"
+	case !fs.ValidPath(a.Path):
+		return fmt.Sprintf("allowlist entry %q is not a repository path", a.Path)
+	case strings.TrimSpace(a.Rule) == "":
+		return fmt.Sprintf("allowlist entry %q has no rule name", a.Path)
+	case strings.TrimSpace(a.Reason) == "":
+		return fmt.Sprintf("allowlist entry %q rule %q has no reason", a.Path, a.Rule)
+	case a.Rule == binaryRule && a.LineHash != "":
+		return fmt.Sprintf("allowlist entry %q: %s excuses the whole file, so it takes no line hash", a.Path, binaryRule)
+	case a.Rule != binaryRule && a.LineHash == "":
+		return fmt.Sprintf("allowlist entry %q rule %q has no line hash: a file-scoped excuse is refused", a.Path, a.Rule)
+	case a.LineHash != "" && !isHash(a.LineHash):
+		return fmt.Sprintf("allowlist entry %q rule %q: line hash is not SHA-256 hex", a.Path, a.Rule)
+	}
+	return ""
+}
+
+// ValidateAllow returns one problem per allowlist entry that is not a complete
+// justification or that no longer excuses anything: a malformed entry, a path
+// that is not a tracked file, a line hash that matches no line of its file, or
+// a binary excuse for a file that is not binary.
+func ValidateAllow(fsys fs.FS, paths []string, allow []AllowEntry) []string {
+	var problems []string
+	for _, a := range allow {
+		if problem := a.malformed(); problem != "" {
+			problems = append(problems, problem)
+			continue
+		}
+		if !containsPath(paths, a.Path) {
+			problems = append(problems, fmt.Sprintf("allowlist entry %q rule %q matches no tracked file", a.Path, a.Rule))
+			continue
+		}
+		data, err := fs.ReadFile(fsys, a.Path)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("allowlist entry %q is unreadable: %v", a.Path, err))
+			continue
+		}
+		if a.Rule == binaryRule {
+			if bytes.IndexByte(data, 0) < 0 {
+				problems = append(problems, fmt.Sprintf("allowlist entry %q excuses a binary file, but the file is text", a.Path))
+			}
+			continue
+		}
+		if !hasLineHash(data, a.LineHash) {
+			problems = append(problems, fmt.Sprintf("allowlist entry %q rule %q matches no line: the excused line has changed or is gone", a.Path, a.Rule))
+		}
+	}
+	return problems
+}
+
+func containsPath(paths []string, path string) bool {
+	for _, p := range paths {
+		if p == path {
+			return true
+		}
+	}
+	return false
+}
+
+func hasLineHash(data []byte, hash string) bool {
+	for _, line := range strings.Split(string(data), "\n") {
+		if LineHash(line) == hash {
+			return true
+		}
+	}
+	return false
+}
