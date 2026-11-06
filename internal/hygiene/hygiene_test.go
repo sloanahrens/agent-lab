@@ -469,6 +469,99 @@ func TestAStaleRowForAFixedLineIsRefusedEvenWhenTheLineIsStillThere(t *testing.T
 	}
 }
 
+// pathScan scans in-memory files at paths, each with clean content, and returns
+// the findings.
+func pathScan(t *testing.T, paths []string, blocked map[string]bool) []Finding {
+	t.Helper()
+	files := fstest.MapFS{}
+	for _, p := range paths {
+		files[p] = &fstest.MapFile{Data: []byte("clean\n")}
+	}
+	findings, err := Scan(files, paths, DefaultRules(), blocked, nil)
+	if err != nil {
+		t.Fatalf("scan %v: %v", paths, err)
+	}
+	return findings
+}
+
+// TestBlockedWordInATrackedPathIsAFinding checks that a blocked word in a
+// tracked path is one whole-file finding per path, even when the content is
+// clean. The message masks the word, so it never repeats the matched text.
+func TestBlockedWordInATrackedPathIsAFinding(t *testing.T) {
+	blocked := map[string]bool{HashWord(plantedName): true}
+	paths := []string{
+		"docs/" + plantedName + "-notes.md",
+		"crew/" + plantedName + "/readme.md",
+		"docs/" + plantedName + "/" + plantedName + ".md",
+	}
+	findings := pathScan(t, paths, blocked)
+	want := []Finding{
+		{Path: "docs/[blocked]-notes.md", Rule: blockedRule},
+		{Path: "crew/[blocked]/readme.md", Rule: blockedRule},
+		{Path: "docs/[blocked]/[blocked].md", Rule: blockedRule},
+	}
+	if !reflect.DeepEqual(findings, want) {
+		t.Fatalf("findings = %v, want %v", findings, want)
+	}
+	for _, f := range findings {
+		if strings.Contains(strings.ToLower(f.String()), strings.ToLower(plantedName)) {
+			t.Fatalf("finding %q repeats the matched word", f)
+		}
+	}
+}
+
+// TestHandleExcuseDoesNotCoverAPath checks that the GitHub account word, which
+// a URL line excuses, is still a finding in a path: the excuse is for a line,
+// and a path names a file.
+func TestHandleExcuseDoesNotCoverAPath(t *testing.T) {
+	blocked := map[string]bool{handleHash: true}
+	findings := pathScan(t, []string{"crew/" + plantedHandle + "/readme.md"}, blocked)
+	want := []Finding{{Path: "crew/[blocked]/readme.md", Rule: blockedRule}}
+	if !reflect.DeepEqual(findings, want) {
+		t.Fatalf("findings = %v, want %v", findings, want)
+	}
+}
+
+// TestPathWordRuleIsWholeWord checks that the path rule applies the content
+// scan's whole-word test: the word inside a longer run of letters and digits is
+// not a finding, and the word between separators is.
+func TestPathWordRuleIsWholeWord(t *testing.T) {
+	blocked := map[string]bool{HashWord(plantedName): true}
+	tests := []struct {
+		name     string
+		path     string
+		findings int
+	}{
+		{"longer letter run is not a finding", "docs/" + plantedName + "2x.md", 0},
+		{"letter run before the word is not a finding", "docs/x" + plantedName + ".md", 0},
+		{"accented letter extends the word", "docs/" + plantedName + "é.md", 0},
+		{"hyphen separates words", "docs/" + plantedName + "-notes.md", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			findings := pathScan(t, []string{tt.path}, blocked)
+			if len(findings) != tt.findings {
+				t.Fatalf("findings = %v, want %d", findings, tt.findings)
+			}
+		})
+	}
+}
+
+// TestCleanPathsStillPass checks that paths with no blocked word give no
+// finding, and that a scan holding one blocked path and one clean path gives
+// exactly one finding.
+func TestCleanPathsStillPass(t *testing.T) {
+	blocked := map[string]bool{HashWord(plantedName): true}
+	if findings := pathScan(t, []string{"docs/notes.md", "crew/readme.md"}, blocked); len(findings) != 0 {
+		t.Fatalf("findings = %v, want none", findings)
+	}
+	findings := pathScan(t, []string{"docs/" + plantedName + ".md", "docs/plain.md"}, blocked)
+	want := []Finding{{Path: "docs/[blocked].md", Rule: blockedRule}}
+	if !reflect.DeepEqual(findings, want) {
+		t.Fatalf("findings = %v, want %v", findings, want)
+	}
+}
+
 func TestLoadBlocked(t *testing.T) {
 	hash := HashWord(plantedName)
 	if hash != "be034c581744e2d11ae7547f0ab239dd53e4b99b1aee041d98f4ace02cf38c5a" {
