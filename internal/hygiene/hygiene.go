@@ -15,8 +15,9 @@ import (
 )
 
 // Finding names the path, the line and the rule. Line is 0 for a finding on
-// the whole file, which is a binary file. It never carries the matched text,
-// so a finding cannot put a blocked word into a log or a failure message.
+// the whole file, which is a binary file or a blocked word in the path. A line
+// finding never carries the matched text. A path finding's Path has each
+// blocked word masked, so its message never repeats the word.
 type Finding struct {
 	Path string
 	Line int
@@ -147,6 +148,8 @@ const (
 	blockedRule = "blocked-word"
 	// binaryRule is the rule name a tracked binary file reports.
 	binaryRule = "binary-file"
+	// maskedWord replaces a blocked word in the path a finding names.
+	maskedWord = "[blocked]"
 )
 
 // handleHash is the SHA-256 of the GitHub account word that this repository's
@@ -184,6 +187,22 @@ func isBlockedWord(word, line string, blocked map[string]bool) bool {
 	return blocked[h] && !(h == handleHash && onGitHubURL(line))
 }
 
+// maskBlockedPath returns path with each blocked word replaced by maskedWord,
+// and whether it held one. The word is tested as a whole word, as the content
+// scan tests it, and the GitHub URL excuse does not apply: a path names a file,
+// not a line.
+func maskBlockedPath(path string, blocked map[string]bool) (string, bool) {
+	named := false
+	masked := wordPattern.ReplaceAllStringFunc(path, func(word string) string {
+		if !blocked[HashWord(word)] {
+			return word
+		}
+		named = true
+		return maskedWord
+	})
+	return masked, named
+}
+
 // Scan reads each path from fsys and returns the findings. rules are the shape
 // rules to run, blocked holds the hashes of the blocked words and allow lists
 // the excuses. An unreadable path, an empty blocked set or a malformed excuse
@@ -211,6 +230,11 @@ func Scan(fsys fs.FS, paths []string, rules []Rule, blocked map[string]bool, all
 		data, err := fs.ReadFile(fsys, path)
 		if err != nil {
 			return nil, fmt.Errorf("scan %s: %w", path, err)
+		}
+		// A blocked word in the path is a whole-file finding, whatever the
+		// content holds. Renaming the file removes it; no excuse covers it.
+		if masked, named := maskBlockedPath(path, blocked); named {
+			add(Finding{Path: masked, Rule: blockedRule}, "")
 		}
 		if bytes.IndexByte(data, 0) >= 0 {
 			// A NUL byte means binary. Its content is never hash-scanned: the
