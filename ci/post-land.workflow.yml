@@ -1,0 +1,18 @@
+# The post-land check for agent-lab, run by Forgejo on main after each landing.
+# Changing the live copy, .forgejo/workflows/post-land.yml, is a human step;
+# this file is the copy that is committed there. The workflow name and the job
+# key are the status context "post-land / check (push)", and renaming either
+# orphans the rig setting merge_queue.post_land_status_context.
+# It runs go vet, the gofmt check, the hygiene test and go test ./... through
+# make gate, offline, in one to three minutes. This rig has no integration tier.
+name: post-land
+on:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ci-base
+    steps:
+      - uses: actions/checkout@v4
+      - run: make gate
