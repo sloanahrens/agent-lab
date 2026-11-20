@@ -1,3 +1,8 @@
 bin/
 *.test
 coverage.out
+
+# seat runtime state, never committed
+.runtime/
+.beads/redirect
+.claude/
