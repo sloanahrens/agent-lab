@@ -107,7 +107,7 @@ func TestPostLandWorkflowMutations(t *testing.T) {
 		{
 			name:    "second job added",
 			old:     "jobs:\n  check:\n",
-			new:     "jobs:\n  extra:\n    runs-on: ci-base\n    steps:\n      - run: true\n  check:\n",
+			new:     "jobs:\n  extra:\n    runs-on: ci-aux\n    steps:\n      - run: true\n  check:\n",
 			wantErr: "one job named",
 		},
 		{
@@ -130,7 +130,7 @@ func TestPostLandWorkflowMutations(t *testing.T) {
 		},
 		{
 			name:    "runner changed",
-			old:     "    runs-on: ci-base\n",
+			old:     "    runs-on: ci-aux\n",
 			new:     "    runs-on: ubuntu-latest\n",
 			wantErr: "runs-on",
 		},
@@ -613,8 +613,8 @@ func checkWorkflowShape(top []*wfNode) error {
 	}
 
 	runsOn := findNode(check.children, "runs-on")
-	if runsOn == nil || runsOn.value != "ci-base" {
-		return fmt.Errorf("line %d: job check must set runs-on: ci-base", check.line)
+	if runsOn == nil || runsOn.value != "ci-aux" {
+		return fmt.Errorf("line %d: job check must set runs-on: ci-aux", check.line)
 	}
 
 	steps := findNode(check.children, "steps")
