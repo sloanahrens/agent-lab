@@ -456,7 +456,7 @@ func TestReportWritesSummary(t *testing.T) {
 		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
 	}
 	out := h.stdout.String()
-	for _, want := range []string{"# om-review eval summary", "## Arm flash", "## Arm sonnet", "Recall (strict) | 100.0% (1/1", "False-reject | 0.0% (0/2", "**recommend**"} {
+	for _, want := range []string{"# om-review eval summary", "Baseline: sonnet", "| flash | 100.0% (1/1", "| sonnet | 100.0% (1/1", "| n/a | recommend |", "| n/a | sonnet |"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report lacks %q:\n%s", want, out)
 		}
@@ -481,20 +481,34 @@ func TestReportJSON(t *testing.T) {
 		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
 	}
 	var got struct {
-		Date           string
-		Recommendation string
-		Arms           []struct {
+		Date        string `json:"date"`
+		Baseline    string `json:"baseline"`
+		Comparisons []struct{ Arm, Rec string }
+		Arms        []struct {
 			Arm          string
 			Seeded       int
 			RecallStrict struct{ K, N int }
 		}
 	}
-	dec := json.NewDecoder(&h.stdout)
+	out := h.stdout.String()
+	dec := json.NewDecoder(strings.NewReader(out))
 	if err := dec.Decode(&got); err != nil {
-		t.Fatalf("%v\n%s", err, h.stdout.String())
+		t.Fatalf("%v\n%s", err, out)
 	}
-	if got.Date != "2026-10-11" || got.Recommendation != "recommend" || len(got.Arms) != 2 || got.Arms[0].Arm != "flash" || got.Arms[0].RecallStrict.K != 1 {
+	if got.Date != "2026-10-11" || got.Baseline != "sonnet" || len(got.Comparisons) != 1 || got.Comparisons[0].Arm != "flash" || got.Comparisons[0].Rec != "recommend" || len(got.Arms) != 2 || got.Arms[0].Arm != "flash" || got.Arms[0].RecallStrict.K != 1 {
 		t.Fatalf("json %+v", got)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"date", "baseline", "comparisons", "arms"} {
+		if _, ok := raw[key]; !ok {
+			t.Errorf("json lacks %q", key)
+		}
+	}
+	if _, ok := raw["recommendation"]; ok {
+		t.Error("json still has a recommendation key")
 	}
 	if _, err := os.Stat(filepath.Join(h.resultsRoot(), "2026-10-11", "summary.md")); err != nil {
 		t.Fatal("--json must still write summary.md")
@@ -503,8 +517,10 @@ func TestReportJSON(t *testing.T) {
 
 func TestReportMissingArm(t *testing.T) {
 	h := newHarness(t)
-	h.seedReport("2026-10-11", "sonnet")
-	if code := h.eval(h.reportArgs("--date", "2026-10-11")...); code != 2 || !strings.Contains(h.stderr.String(), "flash") {
+	h.seedReport("2026-10-11", "flash")
+	if code := h.eval(h.reportArgs("--date", "2026-10-11")...); code != 2 ||
+		!strings.Contains(h.stderr.String(), `"sonnet"`) ||
+		!strings.Contains(h.stderr.String(), filepath.Join(h.resultsRoot(), "2026-10-11")) {
 		t.Fatalf("exit %d stderr %q", code, h.stderr.String())
 	}
 	if _, err := os.Stat(filepath.Join(h.resultsRoot(), "2026-10-11", "summary.md")); err == nil {
@@ -522,9 +538,40 @@ func TestReportLatestDate(t *testing.T) {
 	if code := h.eval(h.reportArgs("--json")...); code != 0 {
 		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
 	}
-	var got struct{ Date string }
-	if err := json.Unmarshal(h.stdout.Bytes(), &got); err != nil || got.Date != "2026-10-11" {
-		t.Fatalf("date %q err %v", got.Date, err)
+	var got struct{ Date, Baseline string }
+	if err := json.Unmarshal(h.stdout.Bytes(), &got); err != nil || got.Date != "2026-10-11" || got.Baseline != "sonnet" {
+		t.Fatalf("date %q baseline %q err %v", got.Date, got.Baseline, err)
+	}
+}
+
+func TestMultiArmReportThreeArms(t *testing.T) {
+	h := newHarness(t)
+	h.write(h.cfg, strings.Replace(evalConfigJSON,
+		`{"name": "flash",  "model": "deepseek-flash", "backend": ["~/bin/flash", "-p"]}`,
+		`{"name": "flash",  "model": "deepseek-flash", "backend": ["~/bin/flash", "-p"]},
+    {"name": "lite", "model": "deepseek-flash-lite", "backend": ["~/bin/lite", "-p"]}`, 1))
+	h.seedReport("2026-10-11", "sonnet", "flash", "lite")
+	if code := h.eval(h.reportArgs("--date", "2026-10-11")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	out := h.stdout.String()
+	for _, want := range []string{"Baseline: sonnet", "| flash |", "| lite |", "| sonnet |", "| n/a | sonnet |"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+	rows := 0
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "| flash ") || strings.HasPrefix(line, "| lite ") || strings.HasPrefix(line, "| sonnet ") {
+			rows++
+		}
+	}
+	if rows != 3 {
+		t.Fatalf("table has %d arm rows, want 3:\n%s", rows, out)
+	}
+	b, err := os.ReadFile(filepath.Join(h.resultsRoot(), "2026-10-11", "summary.md"))
+	if err != nil || string(b) != out {
+		t.Fatalf("summary.md %v differs from stdout", err)
 	}
 }
 

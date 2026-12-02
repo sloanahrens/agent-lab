@@ -410,13 +410,17 @@ func evalReport(args []string, d evalDeps) error {
 	for _, s := range sums {
 		by[s.Arm] = s
 	}
-	for _, want := range []string{"sonnet", "flash"} {
-		if _, ok := by[want]; !ok {
-			return fmt.Errorf("no results for arm %q under %s", want, filepath.Join(*resultsRoot, *date))
-		}
+	if _, ok := by[cfg.Baseline]; !ok {
+		return fmt.Errorf("no results for baseline arm %q under %s", cfg.Baseline, filepath.Join(*resultsRoot, *date))
 	}
-	rec := score.Decide(by["sonnet"], by["flash"], cfg.ScoreBar())
-	md := score.Render(sums, rec)
+	comparisons, err := score.Compare(sums, cfg.Baseline, cfg.ScoreBar())
+	if err != nil {
+		return err
+	}
+	md, err := score.RenderTable(sums, cfg.Baseline, comparisons, nil)
+	if err != nil {
+		return err
+	}
 	if err := os.WriteFile(filepath.Join(*resultsRoot, *date, "summary.md"), []byte(md), 0o644); err != nil {
 		return err
 	}
@@ -425,10 +429,11 @@ func evalReport(args []string, d evalDeps) error {
 		return err
 	}
 	b, err := json.MarshalIndent(struct {
-		Date           string               `json:"date"`
-		Recommendation score.Recommendation `json:"recommendation"`
-		Arms           []score.ArmSummary   `json:"arms"`
-	}{*date, rec, sums}, "", "  ")
+		Date        string             `json:"date"`
+		Baseline    string             `json:"baseline"`
+		Comparisons []score.Comparison `json:"comparisons"`
+		Arms        []score.ArmSummary `json:"arms"`
+	}{*date, cfg.Baseline, comparisons, sums}, "", "  ")
 	if err != nil {
 		return err
 	}
