@@ -413,11 +413,19 @@ func evalReport(args []string, d evalDeps) error {
 	if _, ok := by[cfg.Baseline]; !ok {
 		return fmt.Errorf("no results for baseline arm %q under %s", cfg.Baseline, filepath.Join(*resultsRoot, *date))
 	}
+	costs, err := results.ReadCosts(*resultsRoot, *date)
+	if err != nil {
+		return err
+	}
+	cells, err := score.CostCells(sums, costs)
+	if err != nil {
+		return err
+	}
 	comparisons, err := score.Compare(sums, cfg.Baseline, cfg.ScoreBar())
 	if err != nil {
 		return err
 	}
-	md, err := score.RenderTable(sums, cfg.Baseline, comparisons, nil)
+	md, err := score.RenderTable(sums, cfg.Baseline, comparisons, cells)
 	if err != nil {
 		return err
 	}
@@ -433,7 +441,8 @@ func evalReport(args []string, d evalDeps) error {
 		Baseline    string             `json:"baseline"`
 		Comparisons []score.Comparison `json:"comparisons"`
 		Arms        []score.ArmSummary `json:"arms"`
-	}{*date, cfg.Baseline, comparisons, sums}, "", "  ")
+		Costs       map[string]float64 `json:"costs"`
+	}{*date, cfg.Baseline, comparisons, sums, costs}, "", "  ")
 	if err != nil {
 		return err
 	}

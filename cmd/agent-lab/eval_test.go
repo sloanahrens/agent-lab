@@ -575,6 +575,83 @@ func TestMultiArmReportThreeArms(t *testing.T) {
 	}
 }
 
+// costsReport seeds the two-arm report for 2026-10-11 and writes costs as its
+// costs.json, or no costs.json when costs is empty.
+func (h *harness) costsReport(costs string) {
+	h.t.Helper()
+	h.seedReport("2026-10-11", "sonnet", "flash")
+	if costs != "" {
+		h.write(filepath.Join(h.resultsRoot(), "2026-10-11", results.CostsFile), costs)
+	}
+}
+
+func TestMultiArmReportCostsPresent(t *testing.T) {
+	h := newHarness(t)
+	h.costsReport(`{"sonnet": 0.6, "flash": 0.3}`)
+	if code := h.eval(h.reportArgs("--date", "2026-10-11")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	// Each arm has three reviews (one seeded, two unmodified): 0.6 is 0.2000 a review.
+	out := h.stdout.String()
+	for _, want := range []string{"| 0.2000 | sonnet |", "| 0.1000 | recommend |"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+	if code := h.eval(h.reportArgs("--date", "2026-10-11", "--json")...); code != 0 {
+		t.Fatalf("json exit %d stderr %s", code, h.stderr.String())
+	}
+	var got struct{ Costs map[string]float64 }
+	if err := json.Unmarshal(h.stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Costs) != 2 || got.Costs["sonnet"] != 0.6 || got.Costs["flash"] != 0.3 {
+		t.Fatalf("json costs %v, want sonnet 0.6 and flash 0.3", got.Costs)
+	}
+}
+
+func TestMultiArmReportCostsRefused(t *testing.T) {
+	for name, tc := range map[string]struct{ costs, want string }{
+		"malformed":   {`{"sonnet": "cheap"}`, "costs.json"},
+		"unknown arm": {`{"ghost": 1.5}`, `"ghost"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.costsReport(tc.costs)
+			if code := h.eval(h.reportArgs("--date", "2026-10-11")...); code != 2 || !strings.Contains(h.stderr.String(), tc.want) {
+				t.Fatalf("exit %d stderr %q, want 2 naming %s", code, h.stderr.String(), tc.want)
+			}
+			if _, err := os.Stat(filepath.Join(h.resultsRoot(), "2026-10-11", "summary.md")); err == nil {
+				t.Fatal("summary.md written for refused costs")
+			}
+		})
+	}
+}
+
+func TestMultiArmReportCostsAbsent(t *testing.T) {
+	h := newHarness(t)
+	h.costsReport("")
+	if code := h.eval(h.reportArgs("--date", "2026-10-11")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	out := h.stdout.String()
+	for _, want := range []string{"| n/a | sonnet |", "| n/a | recommend |"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+	if code := h.eval(h.reportArgs("--date", "2026-10-11", "--json")...); code != 0 {
+		t.Fatalf("json exit %d stderr %s", code, h.stderr.String())
+	}
+	var got struct{ Costs map[string]float64 }
+	if err := json.Unmarshal(h.stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Costs != nil {
+		t.Fatalf("json costs %v, want absent or null", got.Costs)
+	}
+}
+
 func TestRunDispatchesEvalAndKeepsLedger(t *testing.T) {
 	now := time.Date(2026, 10, 11, 0, 0, 0, 0, time.UTC)
 	if code := run([]string{"eval"}, now); code != 2 {
