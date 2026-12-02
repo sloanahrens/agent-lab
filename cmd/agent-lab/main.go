@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"time"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/execx"
@@ -24,7 +25,14 @@ func main() { os.Exit(run(os.Args[1:], time.Now())) }
 func run(args []string, now time.Time) int {
 	if len(args) > 0 && args[0] == "eval" {
 		home, _ := os.UserHomeDir()
-		return runEval(args[1:], evalDeps{X: execx.OS{}, Now: time.Now, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, Home: home})
+		var settings []debug.BuildSetting
+		if info, ok := debug.ReadBuildInfo(); ok {
+			settings = info.Settings
+		}
+		return runEval(args[1:], evalDeps{
+			X: execx.OS{}, Now: time.Now, Stdout: os.Stdout, Stderr: os.Stderr,
+			Getenv: os.Getenv, Home: home, Commit: harnessCommit(settings),
+		})
 	}
 	if len(args) < 2 || args[0] != "ledger" || args[1] != "reconcile" {
 		fmt.Fprintln(os.Stderr, "usage: agent-lab ledger reconcile [--config PATH] [--observed-usd N]")
