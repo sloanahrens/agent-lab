@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -81,10 +82,14 @@ func ReadRun(root, date string) (RunRecord, bool, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	var r RunRecord
-	if err = dec.Decode(&r); err == nil && dec.More() {
-		err = errors.New("trailing data")
+	if err := dec.Decode(&r); err != nil {
+		return RunRecord{}, false, fmt.Errorf("results: %s: %w", path, err)
 	}
-	if err != nil {
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = errors.New("trailing data")
+		}
 		return RunRecord{}, false, fmt.Errorf("results: %s: %w", path, err)
 	}
 	if err := r.Validate(); err != nil {

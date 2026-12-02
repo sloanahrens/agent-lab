@@ -78,7 +78,9 @@ func TestMultiArmRunReadRefusals(t *testing.T) {
 		dir              bool
 	}{
 		{"corrupt", date, `not json`, false},
-		{"trailing", date, validRunJSON + ` {}`, false},
+		{"trailing-value", date, validRunJSON + ` {}`, false},
+		{"trailing-brace", date, validRunJSON + ` }`, false},
+		{"trailing-bracket", date, validRunJSON + ` ]`, false},
 		{"unknown", date, strings.Replace(validRunJSON, `"started":"2026-10-11T10:00:00Z"}`, `"started":"2026-10-11T10:00:00Z","bogus":1}`, 1), false},
 		{"mismatch", date, strings.Replace(validRunJSON, `"date":"2026-10-11"`, `"date":"2026-10-10"`, 1), false},
 		{"invalid", date, strings.Replace(validRunJSON, `"model":"flash"`, `"model":""`, 1), false},
