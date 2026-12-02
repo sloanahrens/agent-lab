@@ -461,8 +461,10 @@ func TestMultiArmRunRecordResumeKeepsStoredArm(t *testing.T) {
 	if code := h.eval(h.runArgs("--yes", "--arms", "flash")...); code != 0 {
 		t.Fatalf("first run exit %d stderr %s", code, h.stderr.String())
 	}
-	// A later run must not relabel verdicts the first run already stored.
+	// A later run must not relabel verdicts the first run already stored: the
+	// wholly stored arm keeps its entry, including its started time.
 	h.d.Commit = "def456"
+	h.d.Now = func() time.Time { return time.Date(2026, 10, 11, 18, 0, 0, 0, time.UTC) }
 	if code := h.eval(h.runArgs("--yes")...); code != 0 {
 		t.Fatalf("second run exit %d stderr %s", code, h.stderr.String())
 	}
@@ -470,8 +472,47 @@ func TestMultiArmRunRecordResumeKeepsStoredArm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rec.Arms) != 2 || rec.Arms[0].Name != "flash" || rec.Arms[0].HarnessCommit != "abc123" || rec.Arms[1].HarnessCommit != "def456" {
-		t.Fatalf("run.json = %+v, want flash from the first run and sonnet from the second", rec.Arms)
+	if len(rec.Arms) != 2 || rec.Arms[0].Name != "flash" || rec.Arms[0].HarnessCommit != "abc123" ||
+		rec.Arms[0].Started != "2026-10-11T12:00:00Z" || rec.Arms[1].HarnessCommit != "def456" {
+		t.Fatalf("run.json = %+v, want flash kept from the first run and sonnet from the second", rec.Arms)
+	}
+}
+
+func TestMultiArmRunRecordStoredArmNoEntry(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash")...); code != 0 {
+		t.Fatalf("first run exit %d stderr %s", code, h.stderr.String())
+	}
+	n := len(h.reviewArgs)
+	// Results stored before run.json recorded provenance: the arm is wholly
+	// stored and has no entry.
+	if err := os.Remove(filepath.Join(h.resultsRoot(), "2026-10-11", results.RunFile)); err != nil {
+		t.Fatal(err)
+	}
+	h.d.Now = func() time.Time { return time.Date(2026, 10, 11, 18, 0, 0, 0, time.UTC) }
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash")...); code != 0 {
+		t.Fatalf("second run exit %d stderr %s", code, h.stderr.String())
+	}
+	if len(h.reviewArgs) != n {
+		t.Fatalf("%d reviews after the second run, want the first run's %d: stored cases must not re-run", len(h.reviewArgs), n)
+	}
+	rec, found, err := results.ReadRun(h.resultsRoot(), "2026-10-11")
+	if err != nil || !found {
+		t.Fatalf("ReadRun = %+v, %v, %v; want an entry saying the provenance is unknown", rec, found, err)
+	}
+	const unknown = "unknown (stored before run.json)"
+	want := []results.RunArm{{Name: "flash", Model: unknown, Backend: []string{unknown}, HarnessCommit: unknown, OmVersion: unknown, Started: "2026-10-11T18:00:00Z"}}
+	if !reflect.DeepEqual(rec.Arms, want) {
+		t.Fatalf("run.json arms = %+v, want %+v", rec.Arms, want)
+	}
+	// A corrupt run.json refuses the stored arm's recording, before any review.
+	h.write(filepath.Join(h.resultsRoot(), "2026-10-11", results.RunFile), "{not json")
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash")...); code != 2 || !strings.Contains(h.stderr.String(), "run record:") {
+		t.Fatalf("corrupt run.json: exit %d stderr %q, want 2 naming the recording failure", code, h.stderr.String())
+	}
+	if len(h.reviewArgs) != n {
+		t.Fatalf("%d reviews after the corrupt record, want %d", len(h.reviewArgs), n)
 	}
 }
 
@@ -481,7 +522,8 @@ func TestMultiArmRunRecordResumePartialArm(t *testing.T) {
 	if code := h.eval(h.runArgs("--yes", "--arms", "flash", "--limit", "1", "--date", "2026-10-11")...); code != 0 {
 		t.Fatalf("first run exit %d stderr %s", code, h.stderr.String())
 	}
-	// A dry run of the partly stored arm prints the plan instead of refusing.
+	// A dry run prints the plan and the --yes hint, then exits 2; the
+	// provenance check never runs.
 	if code := h.eval(h.runArgs("--arms", "flash", "--date", "2026-10-11")...); code != 2 || !strings.Contains(h.stdout.String(), "--yes") {
 		t.Fatalf("dry run exit %d stdout %q, want the plan and how to proceed", code, h.stdout.String())
 	}
