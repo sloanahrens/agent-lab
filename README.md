@@ -5,6 +5,14 @@ component is the provider wrapper (`internal/llm`): every LLM call goes through
 it, with tags, tiers, approvals, a monthly spend cap, retries and offline
 replay. Design and plan: `docs/design.md`, `docs/plan.md`.
 
+## Part of Gas Town
+
+This repository is one part of Gas Town.
+
+- [the whole system](https://github.com/sloanahrens/gastown/blob/main/docs/overview.md): start here.
+- [gastown](https://github.com/sloanahrens/gastown): the orchestrator that runs the work and lands it.
+- [organic-mechanic](https://github.com/sloanahrens/organic-mechanic): the reviewer the evaluation harness measures.
+
 ## Eval: om-review
 
 The om-review eval runs every configured arm over the same landing cases and
