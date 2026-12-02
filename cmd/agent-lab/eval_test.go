@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -90,6 +91,7 @@ func newHarness(t *testing.T) *harness {
 		Stdout: &h.stdout, Stderr: &h.stderr,
 		Getenv: func(string) string { return "" },
 		Home:   "/home/tester",
+		Commit: "abc123",
 	}
 	return h
 }
@@ -413,6 +415,42 @@ func TestRunBadManifest(t *testing.T) {
 	}
 	if n := len(h.fake.Calls()); n != 0 {
 		t.Fatalf("ran %d commands on a bad manifest", n)
+	}
+}
+
+func TestMultiArmRunRecordWritten(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	if code := h.eval(h.runArgs("--yes")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	rec, found, err := results.ReadRun(h.resultsRoot(), "2026-10-11")
+	if err != nil || !found {
+		t.Fatalf("ReadRun = %+v, %v, %v; want a written run.json", rec, found, err)
+	}
+	want := []results.RunArm{
+		{Name: "flash", Model: "deepseek-flash", Backend: []string{"/home/tester/bin/flash", "-p"}, HarnessCommit: "abc123", OmVersion: "0.9.9", Started: "2026-10-11T12:00:00Z"},
+		{Name: "sonnet", Model: "sonnet", Backend: []string{"/home/tester/bin/claude", "-p", "--model", "sonnet"}, HarnessCommit: "abc123", OmVersion: "0.9.9", Started: "2026-10-11T12:00:00Z"},
+	}
+	if !reflect.DeepEqual(rec.Arms, want) {
+		t.Fatalf("run.json arms = %+v, want %+v", rec.Arms, want)
+	}
+}
+
+func TestMultiArmRunRecordFails(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	// A corrupt run.json makes recording fail while leaving the stored-results
+	// walk MakePlan does before it readable.
+	h.write(filepath.Join(h.resultsRoot(), "2026-10-11", results.RunFile), "{not json")
+	if code := h.eval(h.runArgs("--yes")...); code != 2 {
+		t.Fatalf("exit %d, want 2 (stderr %q)", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stderr.String(), "run record:") {
+		t.Fatalf("stderr %q does not name the recording failure", h.stderr.String())
+	}
+	if len(h.reviewArgs) != 0 || h.worktrees != 0 {
+		t.Fatalf("recording failed but %d reviews and %d worktrees ran", len(h.reviewArgs), h.worktrees)
 	}
 }
 

@@ -327,6 +327,11 @@ func evalRun(args []string, d evalDeps) error {
 	if o.OmVersion, err = omrun.OmVersion(ctx, d.X, cfg.OmBin); err != nil {
 		return err
 	}
+	// Record the run before any review starts so the results directory always
+	// says which model and command produced each arm's verdicts.
+	if err := recordRun(*resultsRoot, *date, cfg, arms, d.Commit, o.OmVersion, d.Now()); err != nil {
+		return err
+	}
 	var clean func()
 	if sd, clean, err = scratchDir(*scratch); err != nil {
 		return err
