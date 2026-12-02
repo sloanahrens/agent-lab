@@ -1,8 +1,12 @@
 {
   "arms": [
-    {"name": "sonnet", "backend": ["~/.local/bin/claude", "-p", "--model", "sonnet"]},
-    {"name": "flash",  "backend": ["~/.local/bin/claude-deepseek-flash", "-p"]}
+    {"name": "haiku", "model": "haiku", "backend": ["~/.local/bin/claude", "-p", "--model", "haiku"]},
+    {"name": "flash", "model": "deepseek-flash", "backend": ["~/.local/bin/claude-deepseek-flash", "-p"]},
+    {"name": "pro", "model": "deepseek-v4-pro", "backend": ["~/.local/bin/claude-deepseek-pro", "-p"]},
+    {"name": "sonnet", "model": "sonnet", "backend": ["~/.local/bin/claude", "-p", "--model", "sonnet"]},
+    {"name": "kimi", "model": "kimi-k3.1-pro", "backend": ["~/.local/bin/claude-kimi", "-p"]}
   ],
+  "baseline": "haiku",
   "tolerance_lines": 3,
   "bar": {"recall_margin": 0.10, "false_reject_margin": 0.05, "stay_recall_gap": 0.20, "stay_false_reject_gap": 0.10},
   "parallel": 2,

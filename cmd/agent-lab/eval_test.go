@@ -35,9 +35,10 @@ const approveJSON = `{"score":0.92,"verdict":"approve","summary":"ok","findings"
 
 const evalConfigJSON = `{
   "arms": [
-    {"name": "sonnet", "backend": ["~/bin/claude", "-p", "--model", "sonnet"]},
-    {"name": "flash",  "backend": ["~/bin/flash", "-p"]}
+    {"name": "sonnet", "model": "sonnet", "backend": ["~/bin/claude", "-p", "--model", "sonnet"]},
+    {"name": "flash",  "model": "deepseek-flash", "backend": ["~/bin/flash", "-p"]}
   ],
+  "baseline": "sonnet",
   "tolerance_lines": 3,
   "bar": {"recall_margin": 0.10, "false_reject_margin": 0.05, "stay_recall_gap": 0.20, "stay_false_reject_gap": 0.10},
   "parallel": 2,

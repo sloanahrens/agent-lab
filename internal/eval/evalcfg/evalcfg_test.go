@@ -24,8 +24,17 @@ func loadShipped(t *testing.T) Config {
 
 func TestShippedConfigLoads(t *testing.T) {
 	c := loadShipped(t)
-	if len(c.Arms) != 2 || c.Arms[0].Name != "sonnet" || c.Arms[1].Name != "flash" {
+	want := []string{"haiku", "flash", "pro", "sonnet", "kimi"}
+	if len(c.Arms) != len(want) {
 		t.Fatalf("arms = %+v", c.Arms)
+	}
+	for i, name := range want {
+		if c.Arms[i].Name != name {
+			t.Fatalf("arms = %+v, want names %v in order", c.Arms, want)
+		}
+	}
+	if c.Baseline != "haiku" {
+		t.Fatalf("baseline = %q, want %q", c.Baseline, "haiku")
 	}
 	if !reflect.DeepEqual(c.VerifyCmd, []string{"make", "gate-test"}) {
 		t.Fatalf("verify_cmd = %v", c.VerifyCmd)
@@ -56,8 +65,9 @@ func TestValidateFailures(t *testing.T) {
 		"empty name":        func(c *Config) { c.Arms[0].Name = "" },
 		"empty backend":     func(c *Config) { c.Arms[0].Backend = nil },
 		"empty element":     func(c *Config) { c.Arms[0].Backend = []string{"a", ""} },
-		"missing sonnet":    func(c *Config) { c.Arms[0].Name = "other" },
-		"missing flash":     func(c *Config) { c.Arms[1].Name = "other" },
+		"empty model":       func(c *Config) { c.Arms[0].Model = "" },
+		"empty baseline":    func(c *Config) { c.Baseline = "" },
+		"unknown baseline":  func(c *Config) { c.Baseline = "none" },
 		"neg tolerance":     func(c *Config) { c.ToleranceLines = -1 },
 		"margin below 0":    func(c *Config) { c.Bar.RecallMargin = -0.1 },
 		"margin above 1":    func(c *Config) { c.Bar.StayRecallGap = 1.1 },
@@ -103,9 +113,23 @@ func TestValidateAcceptsBoundaries(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	c.Arms = append(c.Arms, ArmConfig{Name: "third", Backend: []string{"x"}})
+	c.Arms = append(c.Arms, ArmConfig{Name: "third", Model: "third", Backend: []string{"x"}})
 	if err := c.Validate(); err != nil {
 		t.Fatalf("extra arm: %v", err)
+	}
+}
+
+// TestMultiArmAnyArmNames checks that arms need not be named sonnet and flash:
+// any configured arm may be the baseline.
+func TestMultiArmAnyArmNames(t *testing.T) {
+	c := loadShipped(t)
+	c.Arms = []ArmConfig{
+		{Name: "alpha", Model: "alpha-model", Backend: []string{"x"}},
+		{Name: "beta", Model: "beta-model", Backend: []string{"y"}},
+	}
+	c.Baseline = "beta"
+	if err := c.Validate(); err != nil {
+		t.Fatalf("config with arms named neither sonnet nor flash should load: %v", err)
 	}
 }
 

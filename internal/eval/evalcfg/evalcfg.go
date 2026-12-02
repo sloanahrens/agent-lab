@@ -29,9 +29,11 @@ func Path() string {
 }
 
 // ArmConfig names a review backend command. A leading "~/" in any element is
-// expanded by OmArms.
+// expanded by OmArms. Model is the arm's declared model id; it is a label the
+// eval does not execute.
 type ArmConfig struct {
 	Name    string   `json:"name"`
+	Model   string   `json:"model"`
 	Backend []string `json:"backend"`
 }
 
@@ -46,6 +48,7 @@ type BarConfig struct {
 // Config is the strict-decoded contents of config/eval.json.
 type Config struct {
 	Arms             []ArmConfig `json:"arms"`
+	Baseline         string      `json:"baseline"`
 	ToleranceLines   int         `json:"tolerance_lines"`
 	Bar              BarConfig   `json:"bar"`
 	Parallel         int         `json:"parallel"`
@@ -86,10 +89,11 @@ func Load(path string) (Config, error) {
 func unit(x float64) bool { return x >= 0 && x <= 1 } // false for NaN
 
 // Validate rejects a config the eval could not run or interpret: arms that are
-// missing, duplicated, unsafe as file names or without a command; no sonnet or
-// flash arm (the recommendation compares those two); a bar that is out of
-// range or whose recommend margins exceed its stay gaps; non-positive sizes,
-// timeouts or parallelism; and a min_landed_at that is neither empty nor RFC 3339.
+// missing, duplicated, unsafe as file names, without a model or without a
+// command; a baseline that is empty or names no configured arm; a bar that is
+// out of range or whose recommend margins exceed its stay gaps; non-positive
+// sizes, timeouts or parallelism; and a min_landed_at that is neither empty nor
+// RFC 3339.
 func (c Config) Validate() error {
 	if len(c.Arms) == 0 {
 		return fmt.Errorf("arms must not be empty")
@@ -111,11 +115,15 @@ func (c Config) Validate() error {
 				return fmt.Errorf("arm %q: backend[%d] is empty", a.Name, j)
 			}
 		}
-	}
-	for _, want := range []string{"sonnet", "flash"} {
-		if !seen[want] {
-			return fmt.Errorf("arms must include %q", want)
+		if a.Model == "" {
+			return fmt.Errorf("arm %q: model must not be empty", a.Name)
 		}
+	}
+	if c.Baseline == "" {
+		return fmt.Errorf("baseline must not be empty")
+	}
+	if !seen[c.Baseline] {
+		return fmt.Errorf("baseline %q names no configured arm", c.Baseline)
 	}
 	if c.ToleranceLines < 0 {
 		return fmt.Errorf("tolerance_lines must be >= 0, got %d", c.ToleranceLines)
