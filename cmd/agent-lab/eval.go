@@ -39,6 +39,7 @@ type evalDeps struct {
 	Stdout, Stderr io.Writer
 	Getenv         func(string) string
 	Home           string // user home for ~ expansion in arm backends
+	Commit         string // harness commit the binary was built from
 }
 
 // runEval dispatches `eval om-review <sub>`. It returns 0 on success (a run
