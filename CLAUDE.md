@@ -23,7 +23,7 @@ Go library for agentic capabilities around Gas Town. Read `docs/design.md` (the 
 
 ## Eval harness
 
-`internal/eval/...` and `agent-lab eval om-review corpus|run|report` implement the om-review eval (design: `docs/specs/2026-10-11-agent-lab-om-review-eval-design.md` in `~/.claude`). `config/eval.json` holds the arms, pass bar and sizes. Results are data, not failures: a live run exits 0 even when reviews error.
+`internal/eval/...` and `agent-lab eval om-review corpus|run|report` implement the om-review eval (design spec: `2026-10-11-agent-lab-om-review-eval-design.md`). `config/eval.json` names a `baseline` arm, and each arm declares a `model`; `report` compares every other arm to the baseline in one table. A run writes `run.json` (each arm's model, backend command, harness commit and om version) beside its results, and `costs.json` in a results date directory is a hand-entered map of arm name to US dollars that the report turns into cost per review. An arm's backend is a host command outside this repo, and the harness reads no key. Results are data, not failures: a live run exits 0 even when reviews error.
 
 ## Gate
 
