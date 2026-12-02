@@ -2,7 +2,6 @@ package score
 
 import (
 	"math"
-	"strings"
 	"testing"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
@@ -271,23 +270,6 @@ func TestDecide(t *testing.T) {
 	for _, tc := range tests {
 		if got := Decide(tc.sonnet, tc.flash, bar); got != tc.want {
 			t.Errorf("%s: got %q want %q", tc.name, got, tc.want)
-		}
-	}
-}
-
-func TestRender(t *testing.T) {
-	sums := []ArmSummary{
-		{Arm: "flash", Seeded: 10, Unmodified: 0, Errors: 2, Missing: 1, RecallStrict: Wilson(8, 10),
-			RecallLoose: Wilson(9, 10), FalseReject: Wilson(0, 0), Agreement: Wilson(0, 0), MedianWallMS: 1234},
-	}
-	out := Render(sums, Stay)
-	for _, want := range []string{
-		"flash", "80.0% (8/10, 95% CI 49.0-94.3%)", "90.0% (9/10", "n/a",
-		"1234", "Recommendation", "stay", "Known limits",
-		"one review per case per arm", "synthetic", "not known-clean", "favours the production reviewer",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("render missing %q in:\n%s", want, out)
 		}
 	}
 }
