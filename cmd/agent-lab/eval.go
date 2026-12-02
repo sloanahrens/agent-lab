@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -310,7 +311,7 @@ func evalRun(args []string, d evalDeps) error {
 			fmt.Fprintf(d.Stderr, "run: "+format+"\n", a...)
 		},
 	}
-	plan, record, err := planRun(o)
+	plan, record, mixed, err := planRun(o)
 	if err != nil {
 		return err
 	}
@@ -325,6 +326,11 @@ func evalRun(args []string, d evalDeps) error {
 	ctx, stop := evalContext()
 	defer stop()
 	if o.OmVersion, err = omrun.OmVersion(ctx, d.X, cfg.OmBin); err != nil {
+		return err
+	}
+	// A partly stored arm keeps the entry its earlier run wrote; this run may
+	// only add results under the same provenance.
+	if err = checkMixed(*resultsRoot, *date, cfg, mixed, d.Commit, o.OmVersion, d.Now()); err != nil {
 		return err
 	}
 	var clean func()
@@ -344,29 +350,67 @@ func evalRun(args []string, d evalDeps) error {
 	return err
 }
 
-// planRun returns what the run would do and the arms it will review. An arm
-// whose results are all stored is left out, keeping the earlier run's entry. An
-// arm only partly stored is refused: run.json names one model, commit and om
-// version per arm, so this run's entry would relabel the stored verdicts.
-func planRun(o runner.Options) (runner.Plan, []omrun.Arm, error) {
+// planRun returns what the run would do, the arms it will record and the arms
+// only partly stored. An arm whose results are all stored is left out, keeping
+// the earlier run's entry. A partly stored arm is resolved later, once the om
+// version is known: run.json names one model, commit and om version per arm.
+func planRun(o runner.Options) (runner.Plan, []omrun.Arm, []omrun.Arm, error) {
 	plan := runner.Plan{Arms: len(o.Arms)}
-	var record []omrun.Arm
+	var record, mixed []omrun.Arm
 	for _, a := range o.Arms {
 		one := o
 		one.Arms = []omrun.Arm{a}
 		p, err := runner.MakePlan(one)
 		if err != nil {
-			return runner.Plan{}, nil, err
+			return runner.Plan{}, nil, nil, err
 		}
-		plan.Cases, plan.Reviews, plan.Skipped = p.Cases, plan.Reviews+p.Reviews, plan.Skipped+p.Skipped
-		if p.Skipped > 0 && p.Reviews > 0 {
-			return runner.Plan{}, nil, fmt.Errorf("run record: arm %q has %d stored and %d new results; use --force or a new --date", a.Name, p.Skipped, p.Reviews)
-		}
-		if p.Reviews > 0 {
+		plan.Cases, plan.Reviews, plan.Skipped = p.Cases, plan.Reviews+p.Reviews, p.Skipped+p.Skipped
+		switch {
+		case p.Reviews == 0:
+			// all stored: keep the earlier run's entry
+		case p.Skipped > 0:
+			mixed = append(mixed, a)
+		default:
 			record = append(record, a)
 		}
 	}
-	return plan, record, nil
+	return plan, record, mixed, nil
+}
+
+// checkMixed refuses a partly stored arm unless the run.json entry an earlier
+// run wrote matches what this run would write. The entry itself is left as it
+// is: the stored verdicts keep the provenance they were recorded under. An arm
+// with no stored entry, or one naming another model, backend, commit or om
+// version, is refused because one entry cannot describe both sets of verdicts.
+func checkMixed(root, date string, cfg evalcfg.Config, mixed []omrun.Arm, commit, omVersion string, started time.Time) error {
+	if len(mixed) == 0 {
+		return nil
+	}
+	stored, _, err := results.ReadRun(root, date)
+	if err != nil {
+		return fmt.Errorf("run record: %w", err)
+	}
+	byName := make(map[string]results.RunArm, len(stored.Arms))
+	for _, a := range stored.Arms {
+		byName[a.Name] = a
+	}
+	want, err := runArms(cfg, mixed, commit, omVersion, started)
+	if err != nil {
+		return err
+	}
+	for _, w := range want {
+		if old, ok := byName[w.Name]; !ok || !sameProvenance(old, w) {
+			return fmt.Errorf("run record: arm %q has stored results but no run.json entry for this model, backend, commit and om version; use --force or a new --date", w.Name)
+		}
+	}
+	return nil
+}
+
+// sameProvenance reports whether two entries name the same model and command
+// that produced an arm's verdicts. started differs by run and is not compared.
+func sameProvenance(a, b results.RunArm) bool {
+	return a.Model == b.Model && a.HarnessCommit == b.HarnessCommit &&
+		a.OmVersion == b.OmVersion && slices.Equal(a.Backend, b.Backend)
 }
 
 // pickArms selects the named arms, in config order. An empty list selects all.

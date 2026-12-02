@@ -428,9 +428,10 @@ func TestMultiArmRunRecordWritten(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("ReadRun = %+v, %v, %v; want a written run.json", rec, found, err)
 	}
+	home := h.d.Home
 	want := []results.RunArm{
-		{Name: "flash", Model: "deepseek-flash", Backend: []string{"/home/tester/bin/flash", "-p"}, HarnessCommit: "abc123", OmVersion: "0.9.9", Started: "2026-10-11T12:00:00Z"},
-		{Name: "sonnet", Model: "sonnet", Backend: []string{"/home/tester/bin/claude", "-p", "--model", "sonnet"}, HarnessCommit: "abc123", OmVersion: "0.9.9", Started: "2026-10-11T12:00:00Z"},
+		{Name: "flash", Model: "deepseek-flash", Backend: []string{home + "/bin/flash", "-p"}, HarnessCommit: "abc123", OmVersion: "0.9.9", Started: "2026-10-11T12:00:00Z"},
+		{Name: "sonnet", Model: "sonnet", Backend: []string{home + "/bin/claude", "-p", "--model", "sonnet"}, HarnessCommit: "abc123", OmVersion: "0.9.9", Started: "2026-10-11T12:00:00Z"},
 	}
 	if !reflect.DeepEqual(rec.Arms, want) {
 		t.Fatalf("run.json arms = %+v, want %+v", rec.Arms, want)
@@ -440,8 +441,8 @@ func TestMultiArmRunRecordWritten(t *testing.T) {
 func TestMultiArmRunRecordFails(t *testing.T) {
 	h := newHarness(t)
 	h.unmodifiedManifest(2)
-	// A corrupt run.json makes recording fail while leaving the stored-results
-	// walk MakePlan does before it readable.
+	// A corrupt run.json makes WriteRun refuse, while the per-case results
+	// MakePlan reads stay readable.
 	h.write(filepath.Join(h.resultsRoot(), "2026-10-11", results.RunFile), "{not json")
 	if code := h.eval(h.runArgs("--yes")...); code != 2 {
 		t.Fatalf("exit %d, want 2 (stderr %q)", code, h.stderr.String())
@@ -474,14 +475,44 @@ func TestMultiArmRunRecordResumeKeepsStoredArm(t *testing.T) {
 	}
 }
 
+func TestMultiArmRunRecordResumePartialArm(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash", "--limit", "1", "--date", "2026-10-11")...); code != 0 {
+		t.Fatalf("first run exit %d stderr %s", code, h.stderr.String())
+	}
+	// A dry run of the partly stored arm prints the plan instead of refusing.
+	if code := h.eval(h.runArgs("--arms", "flash", "--date", "2026-10-11")...); code != 2 || !strings.Contains(h.stdout.String(), "--yes") {
+		t.Fatalf("dry run exit %d stdout %q, want the plan and how to proceed", code, h.stdout.String())
+	}
+	// The same provenance may resume the partly stored arm, and the entry the
+	// first run wrote keeps its started time.
+	h.d.Now = func() time.Time { return time.Date(2026, 10, 11, 18, 0, 0, 0, time.UTC) }
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash", "--date", "2026-10-11")...); code != 0 {
+		t.Fatalf("resume exit %d stderr %s", code, h.stderr.String())
+	}
+	if len(h.reviewArgs) != 2 {
+		t.Fatalf("%d reviews, want the first run's plus the one resumed case", len(h.reviewArgs))
+	}
+	rec, _, err := results.ReadRun(h.resultsRoot(), "2026-10-11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.Arms) != 1 || rec.Arms[0].Name != "flash" || rec.Arms[0].HarnessCommit != "abc123" || rec.Arms[0].Started != "2026-10-11T12:00:00Z" {
+		t.Fatalf("run.json = %+v, want the first run's flash entry kept", rec.Arms)
+	}
+}
+
 func TestMultiArmRunRecordRefusesMixedArm(t *testing.T) {
 	h := newHarness(t)
 	h.unmodifiedManifest(2)
 	if code := h.eval(h.runArgs("--yes", "--arms", "flash", "--limit", "1")...); code != 0 {
 		t.Fatalf("first run exit %d stderr %s", code, h.stderr.String())
 	}
+	// Another commit cannot add to verdicts the first run recorded.
+	h.d.Commit = "def456"
 	code := h.eval(h.runArgs("--yes", "--arms", "flash")...)
-	if code != 2 || !strings.Contains(h.stderr.String(), "stored and") {
+	if code != 2 || !strings.Contains(h.stderr.String(), "stored results") {
 		t.Fatalf("exit %d stderr %q, want a refusal naming the stored results", code, h.stderr.String())
 	}
 	if len(h.reviewArgs) != 1 {
