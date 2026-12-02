@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -98,4 +99,68 @@ func ReadRun(root, date string) (RunRecord, bool, error) {
 		return RunRecord{}, false, fmt.Errorf("results: %s holds date %q", path, r.Date)
 	}
 	return r, true, nil
+}
+
+// WriteRun records the given arms in root/date/run.json, replacing each given
+// arm and keeping the others. It validates the arms, sorts them by name and
+// replaces the file atomically with mode 0644, creating root/date. A refusal
+// leaves an existing run.json unchanged.
+func WriteRun(root, date string, arms []RunArm) error {
+	path := filepath.Join(root, date, RunFile)
+	if !SafeName(date) {
+		return fmt.Errorf("results: %s: unsafe date %q", path, date)
+	} else if len(arms) == 0 {
+		return fmt.Errorf("results: %s: no arms to write", path)
+	}
+	seen := make(map[string]bool, len(arms))
+	for _, a := range arms {
+		if err := a.Validate(); err != nil {
+			return err
+		}
+		if seen[a.Name] {
+			return fmt.Errorf("results: duplicate arm %q", a.Name)
+		}
+		seen[a.Name] = true
+	}
+	rec, _, err := ReadRun(root, date)
+	if err != nil {
+		return err
+	}
+	for _, a := range arms {
+		if i := slices.IndexFunc(rec.Arms, func(e RunArm) bool { return e.Name == a.Name }); i >= 0 {
+			rec.Arms[i] = a
+		} else {
+			rec.Arms = append(rec.Arms, a)
+		}
+	}
+	rec.Date = date
+	slices.SortFunc(rec.Arms, func(a, b RunArm) int { return strings.Compare(a.Name, b.Name) })
+	if err := rec.Validate(); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".run-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(b)
+	if err == nil {
+		err = tmp.Chmod(0o644)
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
