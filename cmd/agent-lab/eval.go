@@ -310,7 +310,7 @@ func evalRun(args []string, d evalDeps) error {
 			fmt.Fprintf(d.Stderr, "run: "+format+"\n", a...)
 		},
 	}
-	plan, err := runner.MakePlan(o)
+	plan, record, err := planRun(o)
 	if err != nil {
 		return err
 	}
@@ -327,19 +327,46 @@ func evalRun(args []string, d evalDeps) error {
 	if o.OmVersion, err = omrun.OmVersion(ctx, d.X, cfg.OmBin); err != nil {
 		return err
 	}
-	// Record the run before any review starts so the results directory always
-	// says which model and command produced each arm's verdicts.
-	if err := recordRun(*resultsRoot, *date, cfg, arms, d.Commit, o.OmVersion, d.Now()); err != nil {
-		return err
-	}
 	var clean func()
 	if sd, clean, err = scratchDir(*scratch); err != nil {
 		return err
 	}
 	defer clean()
+	// Record the run before any review starts so the results directory always
+	// says which model and command produced each arm's verdicts.
+	if len(record) > 0 {
+		if err := recordRun(*resultsRoot, *date, cfg, record, d.Commit, o.OmVersion, d.Now()); err != nil {
+			return err
+		}
+	}
 	st, err := runner.Run(ctx, o)
 	fmt.Fprintf(d.Stdout, "run: ran %d, skipped %d, errored %d\n", st.Ran, st.Skipped, st.Errored)
 	return err
+}
+
+// planRun returns what the run would do and the arms it will review. An arm
+// whose results are all stored is left out, keeping the earlier run's entry. An
+// arm only partly stored is refused: run.json names one model, commit and om
+// version per arm, so this run's entry would relabel the stored verdicts.
+func planRun(o runner.Options) (runner.Plan, []omrun.Arm, error) {
+	plan := runner.Plan{Arms: len(o.Arms)}
+	var record []omrun.Arm
+	for _, a := range o.Arms {
+		one := o
+		one.Arms = []omrun.Arm{a}
+		p, err := runner.MakePlan(one)
+		if err != nil {
+			return runner.Plan{}, nil, err
+		}
+		plan.Cases, plan.Reviews, plan.Skipped = p.Cases, plan.Reviews+p.Reviews, plan.Skipped+p.Skipped
+		if p.Skipped > 0 && p.Reviews > 0 {
+			return runner.Plan{}, nil, fmt.Errorf("run record: arm %q has %d stored and %d new results; use --force or a new --date", a.Name, p.Skipped, p.Reviews)
+		}
+		if p.Reviews > 0 {
+			record = append(record, a)
+		}
+	}
+	return plan, record, nil
 }
 
 // pickArms selects the named arms, in config order. An empty list selects all.

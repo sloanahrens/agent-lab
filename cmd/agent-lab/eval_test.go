@@ -454,6 +454,41 @@ func TestMultiArmRunRecordFails(t *testing.T) {
 	}
 }
 
+func TestMultiArmRunRecordResumeKeepsStoredArm(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash")...); code != 0 {
+		t.Fatalf("first run exit %d stderr %s", code, h.stderr.String())
+	}
+	// A later run must not relabel verdicts the first run already stored.
+	h.d.Commit = "def456"
+	if code := h.eval(h.runArgs("--yes")...); code != 0 {
+		t.Fatalf("second run exit %d stderr %s", code, h.stderr.String())
+	}
+	rec, _, err := results.ReadRun(h.resultsRoot(), "2026-10-11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.Arms) != 2 || rec.Arms[0].Name != "flash" || rec.Arms[0].HarnessCommit != "abc123" || rec.Arms[1].HarnessCommit != "def456" {
+		t.Fatalf("run.json = %+v, want flash from the first run and sonnet from the second", rec.Arms)
+	}
+}
+
+func TestMultiArmRunRecordRefusesMixedArm(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash", "--limit", "1")...); code != 0 {
+		t.Fatalf("first run exit %d stderr %s", code, h.stderr.String())
+	}
+	code := h.eval(h.runArgs("--yes", "--arms", "flash")...)
+	if code != 2 || !strings.Contains(h.stderr.String(), "stored and") {
+		t.Fatalf("exit %d stderr %q, want a refusal naming the stored results", code, h.stderr.String())
+	}
+	if len(h.reviewArgs) != 1 {
+		t.Fatalf("%d reviews after the refusal, want only the first run's", len(h.reviewArgs))
+	}
+}
+
 // seedReport stores hand-made results for date: cases c1 seeded (mutation
 // pkg/x.go:4), c2 and c3 unmodified.
 func (h *harness) seedReport(date string, arms ...string) {
