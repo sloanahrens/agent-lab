@@ -10,6 +10,19 @@ import (
 	"github.com/sloanahrens/agent-lab/internal/eval/results"
 )
 
+// recordRun writes the given arms' run.json entries under root/date by joining
+// runArms and results.WriteRun, wrapping either error with "run record:".
+func recordRun(root, date string, cfg evalcfg.Config, arms []omrun.Arm, commit, omVersion string, started time.Time) error {
+	entries, err := runArms(cfg, arms, commit, omVersion, started)
+	if err != nil {
+		return fmt.Errorf("run record: %w", err)
+	}
+	if err := results.WriteRun(root, date, entries); err != nil {
+		return fmt.Errorf("run record: %w", err)
+	}
+	return nil
+}
+
 // runArms builds the run.json entry of each selected arm, in the order given.
 // The model comes from the matching cfg.Arms entry; the backend is the one
 // already expanded for om. An arm with no config entry, and an entry that fails
