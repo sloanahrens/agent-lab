@@ -71,6 +71,71 @@ func TestMultiArmRunReadValidate(t *testing.T) {
 	}
 }
 
+func TestMultiArmRunWriteRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	const date = "2026-10-11"
+	// Given in reverse name order: WriteRun must store the arms sorted by name.
+	if err := WriteRun(root, date, []RunArm{wantArms[1], wantArms[0]}); err != nil {
+		t.Fatalf("WriteRun: %v", err)
+	}
+	got, found, err := ReadRun(root, date)
+	if err != nil || !found || got.Date != date || !reflect.DeepEqual(got.Arms, wantArms) {
+		t.Fatalf("found=%v record=%+v err=%v", found, got, err)
+	}
+	if info, err := os.Stat(filepath.Join(root, date, RunFile)); err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("stat=%v err=%v", info, err)
+	}
+}
+
+func TestMultiArmRunWriteUpsert(t *testing.T) {
+	root := t.TempDir()
+	const date = "2026-10-11"
+	if err := WriteRun(root, date, wantArms); err != nil {
+		t.Fatalf("first WriteRun: %v", err)
+	}
+	changed := wantArms[1]
+	changed.Model = "flash-2"
+	changed.Started = "2026-10-11T11:00:00Z"
+	if err := WriteRun(root, date, []RunArm{changed}); err != nil {
+		t.Fatalf("second WriteRun: %v", err)
+	}
+	got, found, err := ReadRun(root, date)
+	want := []RunArm{wantArms[0], changed}
+	if err != nil || !found || !reflect.DeepEqual(got.Arms, want) {
+		t.Fatalf("found=%v arms=%+v want=%+v err=%v", found, got.Arms, want, err)
+	}
+}
+
+func TestMultiArmRunWriteRefusals(t *testing.T) {
+	cases := []struct {
+		name string
+		date string
+		arms []RunArm
+		body string
+	}{
+		{"unsafe-date", "../x", []RunArm{wantArms[0]}, ""},
+		{"no-arms", "2026-10-11", nil, validRunJSON},
+		{"duplicate", "2026-10-11", []RunArm{wantArms[0], wantArms[0]}, validRunJSON},
+		{"invalid-arm", "2026-10-11", []RunArm{{Name: "x"}}, validRunJSON},
+		{"corrupt-existing", "2026-10-11", []RunArm{wantArms[0]}, "not json"},
+	}
+	for _, c := range cases {
+		root := t.TempDir()
+		if c.body != "" {
+			writeRun(t, root, c.date, c.body)
+		}
+		if err := WriteRun(root, c.date, c.arms); err == nil {
+			t.Errorf("%s: WriteRun accepted", c.name)
+		} else if c.body != "" {
+			if after, err := os.ReadFile(filepath.Join(root, c.date, RunFile)); err != nil {
+				t.Errorf("%s: read back: %v", c.name, err)
+			} else if string(after) != c.body {
+				t.Errorf("%s: run.json changed to %q", c.name, after)
+			}
+		}
+	}
+}
+
 func TestMultiArmRunReadRefusals(t *testing.T) {
 	const date = "2026-10-11"
 	bad := []struct {
