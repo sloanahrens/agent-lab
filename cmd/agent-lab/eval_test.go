@@ -890,3 +890,20 @@ func TestCorpusDryRunNamesCutoff(t *testing.T) {
 		t.Fatalf("stdout %q", h.stdout.String())
 	}
 }
+
+// The plan line a user reads before passing --yes adds every arm's reviews and
+// stored results together: one arm stored, one not, reads the two counts apart.
+func TestMultiArmPlanLineSumsArms(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash")...); code != 0 {
+		t.Fatalf("first run exit %d stderr %s", code, h.stderr.String())
+	}
+	h.stdout.Reset()
+	if code := h.eval(h.runArgs()...); code != 1 && code != 2 {
+		t.Fatalf("dry run exit %d, want a refusal without --yes", code)
+	}
+	if !strings.Contains(h.stdout.String(), "2 reviews to run, 2 already stored") {
+		t.Fatalf("plan line %q does not read 2 reviews to run and 2 already stored", h.stdout.String())
+	}
+}

@@ -370,7 +370,7 @@ func planRun(o runner.Options) (runner.Plan, []omrun.Arm, []omrun.Arm, []omrun.A
 		if err != nil {
 			return runner.Plan{}, nil, nil, nil, err
 		}
-		plan.Cases, plan.Reviews, plan.Skipped = p.Cases, plan.Reviews+p.Reviews, p.Skipped+p.Skipped
+		plan.Cases, plan.Reviews, plan.Skipped = p.Cases, plan.Reviews+p.Reviews, plan.Skipped+p.Skipped
 		switch {
 		case p.Reviews == 0:
 			stored = append(stored, a)
