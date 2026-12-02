@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -90,6 +91,7 @@ func newHarness(t *testing.T) *harness {
 		Stdout: &h.stdout, Stderr: &h.stderr,
 		Getenv: func(string) string { return "" },
 		Home:   "/home/tester",
+		Commit: "abc123",
 	}
 	return h
 }
@@ -413,6 +415,150 @@ func TestRunBadManifest(t *testing.T) {
 	}
 	if n := len(h.fake.Calls()); n != 0 {
 		t.Fatalf("ran %d commands on a bad manifest", n)
+	}
+}
+
+func TestMultiArmRunRecordWritten(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	if code := h.eval(h.runArgs("--yes")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	rec, found, err := results.ReadRun(h.resultsRoot(), "2026-10-11")
+	if err != nil || !found {
+		t.Fatalf("ReadRun = %+v, %v, %v; want a written run.json", rec, found, err)
+	}
+	home := h.d.Home
+	want := []results.RunArm{
+		{Name: "flash", Model: "deepseek-flash", Backend: []string{home + "/bin/flash", "-p"}, HarnessCommit: "abc123", OmVersion: "0.9.9", Started: "2026-10-11T12:00:00Z"},
+		{Name: "sonnet", Model: "sonnet", Backend: []string{home + "/bin/claude", "-p", "--model", "sonnet"}, HarnessCommit: "abc123", OmVersion: "0.9.9", Started: "2026-10-11T12:00:00Z"},
+	}
+	if !reflect.DeepEqual(rec.Arms, want) {
+		t.Fatalf("run.json arms = %+v, want %+v", rec.Arms, want)
+	}
+}
+
+func TestMultiArmRunRecordFails(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	// A corrupt run.json makes WriteRun refuse, while the per-case results
+	// MakePlan reads stay readable.
+	h.write(filepath.Join(h.resultsRoot(), "2026-10-11", results.RunFile), "{not json")
+	if code := h.eval(h.runArgs("--yes")...); code != 2 {
+		t.Fatalf("exit %d, want 2 (stderr %q)", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stderr.String(), "run record:") {
+		t.Fatalf("stderr %q does not name the recording failure", h.stderr.String())
+	}
+	if len(h.reviewArgs) != 0 || h.worktrees != 0 {
+		t.Fatalf("recording failed but %d reviews and %d worktrees ran", len(h.reviewArgs), h.worktrees)
+	}
+}
+
+func TestMultiArmRunRecordResumeKeepsStoredArm(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash")...); code != 0 {
+		t.Fatalf("first run exit %d stderr %s", code, h.stderr.String())
+	}
+	// A later run must not relabel verdicts the first run already stored: the
+	// wholly stored arm keeps its entry, including its started time.
+	h.d.Commit = "def456"
+	h.d.Now = func() time.Time { return time.Date(2026, 10, 11, 18, 0, 0, 0, time.UTC) }
+	if code := h.eval(h.runArgs("--yes")...); code != 0 {
+		t.Fatalf("second run exit %d stderr %s", code, h.stderr.String())
+	}
+	rec, _, err := results.ReadRun(h.resultsRoot(), "2026-10-11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.Arms) != 2 || rec.Arms[0].Name != "flash" || rec.Arms[0].HarnessCommit != "abc123" ||
+		rec.Arms[0].Started != "2026-10-11T12:00:00Z" || rec.Arms[1].HarnessCommit != "def456" {
+		t.Fatalf("run.json = %+v, want flash kept from the first run and sonnet from the second", rec.Arms)
+	}
+}
+
+func TestMultiArmRunRecordStoredArmNoEntry(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash")...); code != 0 {
+		t.Fatalf("first run exit %d stderr %s", code, h.stderr.String())
+	}
+	n := len(h.reviewArgs)
+	// Results stored before run.json recorded provenance: the arm is wholly
+	// stored and has no entry.
+	if err := os.Remove(filepath.Join(h.resultsRoot(), "2026-10-11", results.RunFile)); err != nil {
+		t.Fatal(err)
+	}
+	h.d.Now = func() time.Time { return time.Date(2026, 10, 11, 18, 0, 0, 0, time.UTC) }
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash")...); code != 0 {
+		t.Fatalf("second run exit %d stderr %s", code, h.stderr.String())
+	}
+	if len(h.reviewArgs) != n {
+		t.Fatalf("%d reviews after the second run, want the first run's %d: stored cases must not re-run", len(h.reviewArgs), n)
+	}
+	rec, found, err := results.ReadRun(h.resultsRoot(), "2026-10-11")
+	if err != nil || !found {
+		t.Fatalf("ReadRun = %+v, %v, %v; want an entry saying the provenance is unknown", rec, found, err)
+	}
+	const unknown = "unknown (stored before run.json)"
+	want := []results.RunArm{{Name: "flash", Model: unknown, Backend: []string{unknown}, HarnessCommit: unknown, OmVersion: unknown, Started: "2026-10-11T18:00:00Z"}}
+	if !reflect.DeepEqual(rec.Arms, want) {
+		t.Fatalf("run.json arms = %+v, want %+v", rec.Arms, want)
+	}
+	// A corrupt run.json refuses the stored arm's recording, before any review.
+	h.write(filepath.Join(h.resultsRoot(), "2026-10-11", results.RunFile), "{not json")
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash")...); code != 2 || !strings.Contains(h.stderr.String(), "run record:") {
+		t.Fatalf("corrupt run.json: exit %d stderr %q, want 2 naming the recording failure", code, h.stderr.String())
+	}
+	if len(h.reviewArgs) != n {
+		t.Fatalf("%d reviews after the corrupt record, want %d", len(h.reviewArgs), n)
+	}
+}
+
+func TestMultiArmRunRecordResumePartialArm(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash", "--limit", "1", "--date", "2026-10-11")...); code != 0 {
+		t.Fatalf("first run exit %d stderr %s", code, h.stderr.String())
+	}
+	// A dry run prints the plan and the --yes hint, then exits 2; the
+	// provenance check never runs.
+	if code := h.eval(h.runArgs("--arms", "flash", "--date", "2026-10-11")...); code != 2 || !strings.Contains(h.stdout.String(), "--yes") {
+		t.Fatalf("dry run exit %d stdout %q, want the plan and how to proceed", code, h.stdout.String())
+	}
+	// The same provenance may resume the partly stored arm, and the entry the
+	// first run wrote keeps its started time.
+	h.d.Now = func() time.Time { return time.Date(2026, 10, 11, 18, 0, 0, 0, time.UTC) }
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash", "--date", "2026-10-11")...); code != 0 {
+		t.Fatalf("resume exit %d stderr %s", code, h.stderr.String())
+	}
+	if len(h.reviewArgs) != 2 {
+		t.Fatalf("%d reviews, want the first run's plus the one resumed case", len(h.reviewArgs))
+	}
+	rec, _, err := results.ReadRun(h.resultsRoot(), "2026-10-11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.Arms) != 1 || rec.Arms[0].Name != "flash" || rec.Arms[0].HarnessCommit != "abc123" || rec.Arms[0].Started != "2026-10-11T12:00:00Z" {
+		t.Fatalf("run.json = %+v, want the first run's flash entry kept", rec.Arms)
+	}
+}
+
+func TestMultiArmRunRecordRefusesMixedArm(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash", "--limit", "1")...); code != 0 {
+		t.Fatalf("first run exit %d stderr %s", code, h.stderr.String())
+	}
+	// Another commit cannot add to verdicts the first run recorded.
+	h.d.Commit = "def456"
+	code := h.eval(h.runArgs("--yes", "--arms", "flash")...)
+	if code != 2 || !strings.Contains(h.stderr.String(), "stored results") {
+		t.Fatalf("exit %d stderr %q, want a refusal naming the stored results", code, h.stderr.String())
+	}
+	if len(h.reviewArgs) != 1 {
+		t.Fatalf("%d reviews after the refusal, want only the first run's", len(h.reviewArgs))
 	}
 }
 
@@ -742,5 +888,22 @@ func TestCorpusDryRunNamesCutoff(t *testing.T) {
 	h.eval(h.corpusArgs("--since", "2026-10-01T12:00:00Z")...)
 	if !strings.Contains(h.stdout.String(), "landed since 2026-10-01T12:00:00Z") {
 		t.Fatalf("stdout %q", h.stdout.String())
+	}
+}
+
+// The plan line a user reads before passing --yes adds every arm's reviews and
+// stored results together: one arm stored, one not, reads the two counts apart.
+func TestMultiArmPlanLineSumsArms(t *testing.T) {
+	h := newHarness(t)
+	h.unmodifiedManifest(2)
+	if code := h.eval(h.runArgs("--yes", "--arms", "flash")...); code != 0 {
+		t.Fatalf("first run exit %d stderr %s", code, h.stderr.String())
+	}
+	h.stdout.Reset()
+	if code := h.eval(h.runArgs()...); code != 1 && code != 2 {
+		t.Fatalf("dry run exit %d, want a refusal without --yes", code)
+	}
+	if !strings.Contains(h.stdout.String(), "2 reviews to run, 2 already stored") {
+		t.Fatalf("plan line %q does not read 2 reviews to run and 2 already stored", h.stdout.String())
 	}
 }

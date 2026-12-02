@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -310,7 +311,7 @@ func evalRun(args []string, d evalDeps) error {
 			fmt.Fprintf(d.Stderr, "run: "+format+"\n", a...)
 		},
 	}
-	plan, err := runner.MakePlan(o)
+	plan, record, stored, mixed, err := planRun(o)
 	if err != nil {
 		return err
 	}
@@ -327,14 +328,128 @@ func evalRun(args []string, d evalDeps) error {
 	if o.OmVersion, err = omrun.OmVersion(ctx, d.X, cfg.OmBin); err != nil {
 		return err
 	}
+	// A partly stored arm keeps the entry its earlier run wrote; this run may
+	// only add results under the same provenance.
+	if err = checkMixed(*resultsRoot, *date, cfg, mixed, d.Commit, o.OmVersion, d.Now()); err != nil {
+		return err
+	}
 	var clean func()
 	if sd, clean, err = scratchDir(*scratch); err != nil {
 		return err
 	}
 	defer clean()
+	// Record the run before any review starts so the results directory always
+	// says which model and command produced each arm's verdicts. A wholly
+	// stored arm keeps the entry it already has; one stored before run.json
+	// existed gets an entry saying nobody recorded its provenance.
+	if len(record) > 0 {
+		if err := recordRun(*resultsRoot, *date, cfg, record, d.Commit, o.OmVersion, d.Now()); err != nil {
+			return err
+		}
+	}
+	if err := recordStored(*resultsRoot, *date, stored, d.Now()); err != nil {
+		return err
+	}
 	st, err := runner.Run(ctx, o)
 	fmt.Fprintf(d.Stdout, "run: ran %d, skipped %d, errored %d\n", st.Ran, st.Skipped, st.Errored)
 	return err
+}
+
+// planRun returns what the run would do, the arms it will review, the arms
+// whose results are all stored and the arms only partly stored. A partly
+// stored arm is resolved later, once the om version is known: run.json names
+// one model, commit and om version per arm. Every selected arm lands in
+// exactly one of the three lists.
+func planRun(o runner.Options) (runner.Plan, []omrun.Arm, []omrun.Arm, []omrun.Arm, error) {
+	plan := runner.Plan{Arms: len(o.Arms)}
+	var record, stored, mixed []omrun.Arm
+	for _, a := range o.Arms {
+		one := o
+		one.Arms = []omrun.Arm{a}
+		p, err := runner.MakePlan(one)
+		if err != nil {
+			return runner.Plan{}, nil, nil, nil, err
+		}
+		plan.Cases, plan.Reviews, plan.Skipped = p.Cases, plan.Reviews+p.Reviews, plan.Skipped+p.Skipped
+		switch {
+		case p.Reviews == 0:
+			stored = append(stored, a)
+		case p.Skipped > 0:
+			mixed = append(mixed, a)
+		default:
+			record = append(record, a)
+		}
+	}
+	return plan, record, stored, mixed, nil
+}
+
+// recordStored gives a wholly stored arm an entry when run.json has none, for
+// results stored before this feature recorded provenance. The entry says so in
+// every provenance field rather than claiming this run produced the verdicts;
+// an arm that already has an entry keeps it untouched.
+func recordStored(root, date string, stored []omrun.Arm, started time.Time) error {
+	if len(stored) == 0 {
+		return nil
+	}
+	rec, _, err := results.ReadRun(root, date)
+	if err != nil {
+		return fmt.Errorf("run record: %w", err)
+	}
+	const unknown = "unknown (stored before run.json)"
+	var entries []results.RunArm
+	for _, a := range stored {
+		if slices.ContainsFunc(rec.Arms, func(e results.RunArm) bool { return e.Name == a.Name }) {
+			continue
+		}
+		entries = append(entries, results.RunArm{
+			Name: a.Name, Model: unknown, Backend: []string{unknown},
+			HarnessCommit: unknown, OmVersion: unknown,
+			Started: started.UTC().Format(time.RFC3339),
+		})
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	if err := results.WriteRun(root, date, entries); err != nil {
+		return fmt.Errorf("run record: %w", err)
+	}
+	return nil
+}
+
+// checkMixed refuses a partly stored arm unless the run.json entry an earlier
+// run wrote matches what this run would write. The entry itself is left as it
+// is: the stored verdicts keep the provenance they were recorded under. An arm
+// with no stored entry, or one naming another model, backend, commit or om
+// version, is refused because one entry cannot describe both sets of verdicts.
+func checkMixed(root, date string, cfg evalcfg.Config, mixed []omrun.Arm, commit, omVersion string, started time.Time) error {
+	if len(mixed) == 0 {
+		return nil
+	}
+	stored, _, err := results.ReadRun(root, date)
+	if err != nil {
+		return fmt.Errorf("run record: %w", err)
+	}
+	byName := make(map[string]results.RunArm, len(stored.Arms))
+	for _, a := range stored.Arms {
+		byName[a.Name] = a
+	}
+	want, err := runArms(cfg, mixed, commit, omVersion, started)
+	if err != nil {
+		return err
+	}
+	for _, w := range want {
+		if old, ok := byName[w.Name]; !ok || !sameProvenance(old, w) {
+			return fmt.Errorf("run record: arm %q has stored results but no run.json entry for this model, backend, commit and om version; use --force or a new --date", w.Name)
+		}
+	}
+	return nil
+}
+
+// sameProvenance reports whether two entries name the same model and command
+// that produced an arm's verdicts. started differs by run and is not compared.
+func sameProvenance(a, b results.RunArm) bool {
+	return a.Model == b.Model && a.HarnessCommit == b.HarnessCommit &&
+		a.OmVersion == b.OmVersion && slices.Equal(a.Backend, b.Backend)
 }
 
 // pickArms selects the named arms, in config order. An empty list selects all.
