@@ -41,44 +41,40 @@ func TestMultiArmCostsMissing(t *testing.T) {
 }
 
 func TestMultiArmCostsRefusals(t *testing.T) {
-	root := t.TempDir()
 	const date = "2026-10-11"
-	rows := []struct{ name, body string }{
-		{"malformed", `{"flash": }`},
-		{"trailing-data", `{"flash": 0.5}{"kimi": 1}`},
-		{"non-number", `{"flash": "0.5"}`},
-		{"negative", `{"flash": -0.5}`},
-		{"unsafe-arm", `{"../flash": 0.5}`},
+	rows := []struct {
+		name, readDate, body string
+		dir                  bool // a directory sits at the costs.json path
+	}{
+		{"malformed", date, `{"flash": }`, false},
+		{"trailing-data", date, `{"flash": 0.5}{"kimi": 1}`, false},
+		{"top-level-null", date, `null`, false},
+		{"top-level-array", date, `[0.5]`, false},
+		{"non-number", date, `{"flash": "0.5"}`, false},
+		{"null-cost", date, `{"flash": null}`, false},
+		{"negative", date, `{"flash": -0.5}`, false},
+		{"duplicate-arm", date, `{"flash": 0.5, "flash": 0.9}`, false},
+		{"unsafe-arm", date, `{"../flash": 0.5}`, false},
+		{"directory", date, ``, true},
+		{"unsafe-date", "../x", `{"flash": 0.5}`, false},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
+			root := t.TempDir()
 			path := writeCosts(t, root, date, row.body)
-			got, err := ReadCosts(root, date)
-			if err == nil || got != nil || !strings.Contains(err.Error(), path) {
-				t.Fatalf("got %v, %v; want an error naming %s", got, err, path)
+			if row.dir {
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(path, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := filepath.Join(root, row.readDate, CostsFile)
+			got, err := ReadCosts(root, row.readDate)
+			if err == nil || got != nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("got %v, %v; want an error naming %s", got, err, want)
 			}
 		})
 	}
-
-	t.Run("directory", func(t *testing.T) {
-		path := filepath.Join(root, date, CostsFile)
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Mkdir(path, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		got, err := ReadCosts(root, date)
-		if err == nil || got != nil || !strings.Contains(err.Error(), path) {
-			t.Fatalf("got %v, %v; want an error naming %s", got, err, path)
-		}
-	})
-
-	t.Run("unsafe-date", func(t *testing.T) {
-		path := filepath.Join(root, "../x", CostsFile)
-		got, err := ReadCosts(root, "../x")
-		if err == nil || got != nil || !strings.Contains(err.Error(), path) {
-			t.Fatalf("got %v, %v; want an error naming %s", got, err, path)
-		}
-	})
 }

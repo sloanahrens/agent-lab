@@ -32,22 +32,53 @@ func ReadCosts(root, date string) (map[string]float64, error) {
 	if err != nil {
 		return nil, fmt.Errorf("results: %s: %w", path, err)
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	var costs map[string]float64
-	if err := dec.Decode(&costs); err != nil {
+	costs, err := decodeCosts(b)
+	if err != nil {
 		return nil, fmt.Errorf("results: %s: %w", path, err)
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("results: %s: data after the JSON object", path)
+	return costs, nil
+}
+
+// decodeCosts walks the tokens of one JSON object. It refuses anything but an
+// object, a duplicate or unsafe arm, a value that is not a non-negative number
+// (null included) and data after the object. Walking the tokens, rather than
+// decoding into a map, is what catches the duplicate and the null top level.
+func decodeCosts(b []byte) (map[string]float64, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
 	}
-	for arm, cost := range costs {
-		if !SafeName(arm) {
-			return nil, fmt.Errorf("results: %s: unsafe arm %q", path, arm)
+	if tok != json.Delim('{') {
+		return nil, fmt.Errorf("want a JSON object, got %v", tok)
+	}
+	costs := map[string]float64{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
 		}
-		if cost < 0 {
-			return nil, fmt.Errorf("results: %s: negative cost %v for arm %q", path, cost, arm)
+		arm, ok := tok.(string)
+		if !ok || !SafeName(arm) {
+			return nil, fmt.Errorf("unsafe arm %q", arm)
 		}
+		if _, dup := costs[arm]; dup {
+			return nil, fmt.Errorf("duplicate arm %q", arm)
+		}
+		var cost *float64
+		if err := dec.Decode(&cost); err != nil {
+			return nil, fmt.Errorf("arm %q: %w", arm, err)
+		}
+		if cost == nil || *cost < 0 {
+			return nil, fmt.Errorf("arm %q: want a non-negative number", arm)
+		}
+		costs[arm] = *cost
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("data after the JSON object")
 	}
 	return costs, nil
 }
