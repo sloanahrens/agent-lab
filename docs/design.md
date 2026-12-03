@@ -148,12 +148,19 @@ cases. The cap is a hard money limit.
   A settle line may add `"unbilled":true` (usd 0).
 - A line that does not parse is unknown spend: `Capped` fails closed and
   refuses calls until someone repairs the file.
-- Month sum: per id, count the settle line if present, else the reserve line.
-  A reserve older than the expiry window (per-call timeout plus margin) still
-  counts at worst case until reconciliation; it never silently drops out.
+- A third line kind, `reclaim`, carries the id and `released`, the worst-case
+  usd of the reserve it stops counting. `Reserve` appends one for every reserve
+  that is still open (no settle, no earlier reclaim) and older than
+  `orphan_after_sec`; lines are never edited. A reserve whose timestamp does not
+  parse cannot be aged and fails closed. A reclaim for an unknown id is
+  corruption.
+- Month sum: per id, a settle line counts its actual usd, even when it arrives
+  after the reserve was reclaimed. With no settle, the reserve counts at worst
+  case until a reclaim line releases it, so an open reserve never silently
+  drops out. With `orphan_after_sec` at 0 nothing is reclaimed.
 - Locking: `flock` on a sibling `.lock` file, held only for check-plus-reserve
   and for the settle append, never across the network call. If the lock cannot
-  be taken within a couple of seconds, `ErrLedgerBusy`; the call does not
+  be taken within `lock_wait_ms` (3 s), `ErrLedgerBusy`; the call does not
   proceed unrecorded.
 - Price table in config, per model: input and output USD per million tokens,
   plus a `priced_at` date. v1 stores one rate per model, the peak rate, which
@@ -260,7 +267,7 @@ The overseer reviews the wrapper, cap enforcement and key-reading paths.
 ## 9. Settled values
 
 The values live in `config/llm.json` and the code; the state directory is
-`$AGENT_LAB_STATE_DIR` (default `~/.local/state/agent-lab`) and the config path
+`$AGENT_LAB_STATE_DIR` (default: `.local/state/agent-lab` under the user's home directory) and the config path
 is `$AGENT_LAB_CONFIG` (default `config/llm.json`, strict decode).
 
 | Value | Setting | Where |
