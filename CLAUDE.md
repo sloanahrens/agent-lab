@@ -1,6 +1,6 @@
 # CLAUDE.md: agent-lab rig
 
-Go library for agentic capabilities around Gas Town. Read `docs/design.md` (the approved design) and `docs/plan.md` (the task plan with exact code, tests and shared interfaces) before changing anything. Your bead's Goal, Constraints, Out of scope, Gate and Acceptance sections are the contract; the matching task in `docs/plan.md` has the tests to write first.
+Go library for agentic capabilities around Gas Town. Read `docs/design.md` (the design and the settled values; the code is the authority where they differ) before changing anything. Your bead's Goal, Constraints, Out of scope, Gate and Acceptance sections are the contract.
 
 ## Hard rules
 
@@ -19,12 +19,12 @@ Go library for agentic capabilities around Gas Town. Read `docs/design.md` (the 
 
 ## Module and layout
 
-- Module path `github.com/sloanahrens/agent-lab`; packages under `internal/llm/...` and `cmd/agent-lab`, as laid out in `docs/plan.md` "File structure". Use the exact type and function names from the plan's `Interfaces` blocks.
+- Module path `github.com/sloanahrens/agent-lab`; packages under `internal/llm/...` and `cmd/agent-lab`, as `docs/design.md` section 3 lists them.
 
 ## Eval harness
 
-`internal/eval/...` and `agent-lab eval om-review corpus|run|report` implement the om-review eval (design spec: `2026-10-11-agent-lab-om-review-eval-design.md`). `config/eval.json` names a `baseline` arm, and each arm declares a `model`; `report` compares every other arm to the baseline in one table. A run writes `run.json` (each arm's model, backend command, harness commit and om version) beside its results, and `costs.json` in a results date directory is a hand-entered map of arm name to US dollars that the report turns into cost per review. An arm's backend is a host command outside this repo, and the harness reads no key. Results are data, not failures: a live run exits 0 even when reviews error.
+`internal/eval/...` and `agent-lab eval om-review corpus|run|report` implement the om-review eval. `config/eval.json` names a `baseline` arm, and each arm declares a `model`; `report` compares every other arm to the baseline in one table. A run writes `run.json` (each arm's model, backend command, harness commit and om version) beside its results, and `costs.json` in a results date directory is a hand-entered map of arm name to US dollars that the report turns into cost per review. An arm's backend is a host command outside this repo, and the harness reads no key. Results are data, not failures: a live run exits 0 even when reviews error.
 
 ## Gate
 
-`make gate` (vet, gofmt check, then `go test ./... -count=1`) must pass with no network. The landing gate runs the same command. Write the failing test first, as the plan shows.
+`make gate` (`lint`: vet and a gofmt check, then `hygiene`, then `test`: `go test ./... -count=1`) must pass with no network. The landing gate runs the same command. Write the failing test first.
