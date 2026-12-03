@@ -154,7 +154,7 @@ func TestPostLandWorkflowMutations(t *testing.T) {
 		},
 		{
 			name:    "checkout removed",
-			old:     "      - uses: actions/checkout@v4\n",
+			old:     "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\n",
 			new:     "",
 			wantErr: "checkout",
 		},
@@ -236,7 +236,7 @@ func TestPostLandWorkflowRejectsMalformed(t *testing.T) {
 		},
 		{
 			name:    "nested block under a step",
-			data:    bytes.ReplaceAll(source, []byte("      - uses: actions/checkout@v4\n"), []byte("      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 1\n")),
+			data:    bytes.ReplaceAll(source, []byte("      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\n"), []byte("      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\n        with:\n          fetch-depth: 1\n")),
 			wantErr: "nested block",
 		},
 		{
