@@ -1,8 +1,7 @@
 # agent-lab provider wrapper: design
 
 Bead: claude-cl7.12 (map epic claude-cl7). Date: 2026-10-10.
-Status: design approved section by section; spec awaiting review.
-Next: plan at `docs/specs/2026-10-10-agent-lab-provider-wrapper-plan.md`, then onboard agent-lab (claude-cl7.13).
+Status: built. As of the commit that makes this change, the code implements this design; the code is the authority where the two differ.
 
 ## 1. Purpose and scope
 
@@ -10,8 +9,10 @@ Every LLM call made by agent-lab code goes through one small Go library, the
 wrapper. It gives callers one method, and enforces the program's money,
 approval and testing rules in one place:
 
-- default model DeepSeek flash; V4-Pro only as judge on evidence; Claude only
-  when the calling role is on a recorded approval list;
+- tiers: `cheap` (DeepSeek flash, the default), `standard` (Claude Sonnet, no
+  approval; no Claude provider is built yet, so a standard call fails closed),
+  and `judge` (DeepSeek V4-Pro, the only tier that requires approval: the tag
+  must be on the approved list);
 - a $50 per month cap on capability-tagged DeepSeek calls;
 - the API key is read only on the host, from `~/.config/gt/deepseek.env`, and
   fails closed; polecats and the gate never get it;
@@ -24,8 +25,9 @@ om's backend; they are different layers (plain model call versus a CLI agent
 with tools and a working directory).
 
 **Out of scope** (separate specs later; the wrapper only leaves the tag,
-ledger and hook points they will use): router, eval harness, debate, memory,
-OTel tracing, a shared extraction module with om, a gateway daemon.
+ledger and hook points they will use): router, debate, memory, OTel tracing,
+a shared extraction module with om, a gateway daemon. The eval harness is no
+longer out of scope; it exists under `internal/eval`.
 
 ## 2. Approach
 
@@ -59,6 +61,7 @@ Go, under `agent-lab/internal/llm`:
 | `llm/structured` | `Complete[T]` with validate and repair retries | `llm` |
 | `llm/config` | tiers, tags, prices, approvals, key path | `llm` |
 | `llm/stack` | `stack.New`: the fixed layer order | all of the above |
+| `internal/eval` (`corpus`, `evalcfg`, `execx`, `mutate`, `omrun`, `results`, `runner`, `score`), outside `llm` | om-review eval: selects landings, runs `om` through `execx`, seeds mutants, scores arms; makes no model call and reads no key | stdlib and its own subpackages; no `llm` import |
 
 ```go
 type Provider interface {
@@ -67,10 +70,13 @@ type Provider interface {
 
 type Request struct {
     Tag       string    // registered capability tag; unknown fails the call
-    Tier      string    // "cheap" | "judge" | "strong"; empty means the default
+    Tier      string    // "cheap" | "standard" | "judge"; empty means the default
     System    string
     Messages  []Message // role + text
     MaxTokens int
+
+    // DisableThinking turns the model's thinking off for this call; the zero value leaves it on.
+    DisableThinking bool
 
     // Stamped by Tiered; overwritten if a caller sets them.
     Provider, Model string
@@ -113,8 +119,8 @@ Claude use `anthropic-sdk-go`: the same provider with different config.
    model onto the request. Stateless, no I/O.
 3. **Approved.** If the resolved tier needs approval, the tag (the role) must
    be on the config's approved list; otherwise `ErrNotApproved` with no
-   upstream call. DeepSeek tiers pass through. Changes to the list are
-   overseer-reviewed.
+   upstream call. Tiers without `requires_approval` (`cheap`, `standard`) pass
+   through. Changes to the list are overseer-reviewed.
 4. **Capped.** Before the call, under the ledger lock: sum the month; estimate
    worst-case cost (input tokens plus `MaxTokens` at the output price); if it
    would exceed the cap return `ErrCapExceeded`; otherwise append a reserve
@@ -212,9 +218,11 @@ func Complete[T any](
   the request. Schema text and repair turns are in the messages, so each
   structured-output attempt has its own fixture and repair loops replay
   deterministically.
-- Files: `testdata/llm/<hash>.json` holds the readable request (for review
-  diffs), response text, token counts, recorded model. Cost is recomputed from
-  the price table at replay, so a price change does not invalidate fixtures.
+- Files: `<hash>.json` in the replay directory holds the readable request (for
+  review diffs), response text, token counts, recorded model. The caller
+  chooses that directory (`replay.NewReplayer(dir)`); this repository checks in
+  no recorded fixtures. Cost is recomputed from the price table at replay, so a
+  price change does not invalidate fixtures.
 - Modes. **replay** (default; the only mode in the gate): unknown hash fails
   with `ErrNoFixture` that prints the hash and the pretty-printed request;
   never falls through to the network. **record** (host only): calls the real
@@ -243,8 +251,8 @@ The overseer reviews the wrapper, cap enforcement and key-reading paths.
 
 - Reserve/settle ledger lines rather than one line per call (Section 4).
 - Copy om's extraction logic rather than share a module (Section 6).
-- Tier names `cheap`, `judge`, `strong`; default tier is flash; config maps
-  tier to provider, model and approval.
+- Tier names `cheap`, `standard`, `judge`; default tier is `cheap` (flash);
+  config maps tier to provider, model and approval.
 - Capability tags are registered names in config; an unknown tag fails.
 - Fixtures are recorded only on the host and checked in; replay needs no
   network.
