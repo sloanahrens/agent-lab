@@ -14,7 +14,7 @@ approval and testing rules in one place:
   and `judge` (DeepSeek V4-Pro, the only tier that requires approval: the tag
   must be on the approved list);
 - a $50 per month cap on capability-tagged DeepSeek calls;
-- the API key is read only on the host, from `~/.config/gt/deepseek.env`, and
+- the API key is read only on the host, from the DeepSeek key file in the town's config directory, and
   fails closed; polecats and the gate never get it;
 - the offline gate can run the whole stack against recorded fixtures with no
   network.
@@ -148,7 +148,7 @@ cases. The cap is a hard money limit.
   A settle line may add `"unbilled":true` (usd 0).
 - A line that does not parse is unknown spend: `Capped` fails closed and
   refuses calls until someone repairs the file.
-- A third line kind, `reclaim`, carries the id and `released`, the worst-case
+- A third line kind, `reclaim`, carries the id and `released_usd`, the worst-case
   usd of the reserve it stops counting. `Reserve` appends one for every reserve
   that is still open (no settle, no earlier reclaim) and older than
   `orphan_after_sec`; lines are never edited. A reserve whose timestamp does not
