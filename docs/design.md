@@ -43,7 +43,7 @@ mode that the first wave does not need). The decorator stack can later sit
 behind a socket without changing the interface; revisit when two or more
 processes need real-time cap enforcement.
 
-The shape follows hm's `internal/provider/provider.go`: small interfaces,
+The shape follows hm's `internal/provider` package: small interfaces,
 backends registered by config name, a stub provider.
 
 ## 3. Packages and types
@@ -148,12 +148,19 @@ cases. The cap is a hard money limit.
   A settle line may add `"unbilled":true` (usd 0).
 - A line that does not parse is unknown spend: `Capped` fails closed and
   refuses calls until someone repairs the file.
-- Month sum: per id, count the settle line if present, else the reserve line.
-  A reserve older than the expiry window (per-call timeout plus margin) still
-  counts at worst case until reconciliation; it never silently drops out.
+- A third line kind, `reclaim`, carries the id and `released`, the worst-case
+  usd of the reserve it stops counting. `Reserve` appends one for every reserve
+  that is still open (no settle, no earlier reclaim) and older than
+  `orphan_after_sec`; lines are never edited. A reserve whose timestamp does not
+  parse cannot be aged and fails closed. A reclaim for an unknown id is
+  corruption.
+- Month sum: per id, a settle line counts its actual usd, even when it arrives
+  after the reserve was reclaimed. With no settle, the reserve counts at worst
+  case until a reclaim line releases it, so an open reserve never silently
+  drops out. With `orphan_after_sec` at 0 nothing is reclaimed.
 - Locking: `flock` on a sibling `.lock` file, held only for check-plus-reserve
   and for the settle append, never across the network call. If the lock cannot
-  be taken within a couple of seconds, `ErrLedgerBusy`; the call does not
+  be taken within `lock_wait_ms` (3 s), `ErrLedgerBusy`; the call does not
   proceed unrecorded.
 - Price table in config, per model: input and output USD per million tokens,
   plus a `priced_at` date. v1 stores one rate per model, the peak rate, which
@@ -161,14 +168,14 @@ cases. The cap is a hard money limit.
   missing from the table fails the call.
 - Cap ($50) is config, read once at startup.
 - Reconciliation: host-only `agent-lab ledger reconcile` compares the month's
-  ledger total with observed DeepSeek spend from `tools/deepseek-spend.py
-  --json`. That spend is account-wide (all polecats and tools), so the ledger
+  ledger total with observed DeepSeek spend from the town's `deepseek-spend.py
+  --json` (found under the town tools directory; `--observed-usd` supplies the
+  figure instead). That spend is account-wide (all polecats and tools), so the ledger
   is a subset of it. The command prints ledger total, observed total and the
   untagged remainder, and exits nonzero only if the ledger exceeds observed
   spend by more than the tolerance (default 10%), meaning an overcount or a
   wrong price entry. It never edits the ledger. Detecting calls that bypass
-  the wrapper stays with `tools/deepseek-attrib.py`. Extending
-  `tools/deepseek-attrib.py` with a ledger reader is a separate later change.
+  the wrapper stays with the town's `deepseek-attrib.py`.
 
 ## 6. Structured output
 
@@ -254,14 +261,20 @@ The overseer reviews the wrapper, cap enforcement and key-reading paths.
 - Tier names `cheap`, `standard`, `judge`; default tier is `cheap` (flash);
   config maps tier to provider, model and approval.
 - Capability tags are registered names in config; an unknown tag fails.
-- Fixtures are recorded only on the host and checked in; replay needs no
-  network.
+- Fixtures are recorded only on the host, into a directory the caller names;
+  this repository checks in none, and replay needs no network.
 
-## 9. Open items for the plan (settled in the plan)
+## 9. Settled values
 
-- Concrete config file format and location in agent-lab.
-- Expiry window and lock timeout values.
-- Which hm/om rubric text to copy into agent-lab's `.om.json`.
-- Decomposition into shaped beads (Goal, Constraints, Out of scope, Gate, Size,
-  Acceptance); roughly one bead per package, with `ledger` and `layers` first
-  because the cap logic is the risky path.
+The values live in `config/llm.json` and the code; the state directory is
+`$AGENT_LAB_STATE_DIR` (default: `.local/state/agent-lab` under the user's home directory) and the config path
+is `$AGENT_LAB_CONFIG` (default `config/llm.json`, strict decode).
+
+| Value | Setting | Where |
+|---|---|---|
+| Monthly cap | $50 (`cap_usd`) | `config/llm.json` |
+| Per-call timeout | 120 s (`call_timeout_sec`) | `config/llm.json` |
+| Retries | 3 (`max_retries`), backoff from 500 ms to 8 s | `config/llm.json`, `internal/llm/stack` |
+| Lock wait | 3 s (`lock_wait_ms`), then `ErrLedgerBusy` | `config/llm.json` |
+| Orphan window | 180 s (`orphan_after_sec`) | `config/llm.json` |
+| Worst-case input estimate | UTF-8 bytes of system and messages, plus 256 | `internal/llm/layers/capped.go` |
