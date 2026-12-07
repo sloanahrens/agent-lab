@@ -369,3 +369,36 @@ func TestBuildMinLandedAt(t *testing.T) {
 		t.Fatal("accepted an unparsable cutoff")
 	}
 }
+
+func TestBuildVerifyRunsOnVerifyExecOnly(t *testing.T) {
+	t.Parallel()
+	l := newLab(nil)
+	v := &execx.Fake{Handler: func(execx.Call) (execx.Output, error) { return execx.Output{}, nil }}
+	o := buildOpts(t)
+	o.VerifyExec = v
+	if _, err := Build(context.Background(), l.Fake, o, buildRows()); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Calls()) == 0 {
+		t.Fatal("verify never ran on VerifyExec")
+	}
+	for _, c := range v.Calls() {
+		if c.Line() != "make gate-test" {
+			t.Fatalf("VerifyExec ran %q, want only the verify command", c.Line())
+		}
+	}
+	if len(l.verifies) != 0 {
+		t.Fatalf("the Build exec ran verify: %v", l.verifies)
+	}
+}
+
+func TestBuildNilVerifyExecUsesBuildExec(t *testing.T) {
+	t.Parallel()
+	l := newLab(nil)
+	if _, err := Build(context.Background(), l.Fake, buildOpts(t), buildRows()); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.verifies) == 0 {
+		t.Fatal("verify did not run on the Exec passed to Build")
+	}
+}

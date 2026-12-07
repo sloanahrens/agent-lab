@@ -36,6 +36,7 @@ const (
 // run no real process and touch no real environment.
 type evalDeps struct {
 	X              execx.Exec
+	VerifyX        execx.Exec // runs the corpus verify command; nil means X
 	Now            func() time.Time
 	Stdout, Stderr io.Writer
 	Getenv         func(string) string
@@ -209,7 +210,7 @@ func evalCorpus(args []string, d evalDeps) error {
 	defer os.RemoveAll(home)
 
 	m, err := corpus.Build(ctx, d.X, corpus.BuildOptions{
-		Repo: *repo, Rig: "gastown", Scratch: sd, LedgerSHA256: sum, MinLandedAt: *since,
+		Repo: *repo, Rig: "gastown", Scratch: sd, LedgerSHA256: sum, MinLandedAt: *since, VerifyExec: d.VerifyX,
 		Seed: *seed, Seeded: cfg.Seeded, Unmodified: cfg.Unmodified, MinGoAdded: cfg.MinGoAdded,
 		Verify: corpus.VerifyOptions{Cmd: cfg.VerifyCmd, Timeout: cfg.VerifyTimeout(), Home: home, GoCache: gocache, GoModCache: gomod},
 		Log:    func(format string, a ...any) { fmt.Fprintf(d.Stderr, "corpus: "+format+"\n", a...) },

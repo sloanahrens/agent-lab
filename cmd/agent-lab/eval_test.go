@@ -63,6 +63,7 @@ type harness struct {
 	ledger         string
 	stdout, stderr bytes.Buffer
 	fake           *execx.Fake
+	verify         *execx.Fake
 	d              evalDeps
 
 	mu         sync.Mutex
@@ -85,6 +86,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	h.write(h.ledger, strings.Join(rows, "\n")+"\n")
 	h.fake = &execx.Fake{Handler: h.handle}
+	h.verify = &execx.Fake{Handler: h.handleVerify}
 	h.d = evalDeps{
 		X:      h.fake,
 		Now:    func() time.Time { return time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC) },
@@ -93,6 +95,7 @@ func newHarness(t *testing.T) *harness {
 		Home:   "/home/tester",
 		Commit: "abc123",
 	}
+	h.d.VerifyX = h.verify
 	return h
 }
 
@@ -117,9 +120,6 @@ func (h *harness) handle(c execx.Call) (execx.Output, error) {
 		case "env GOMODCACHE":
 			return execx.Output{Stdout: []byte("/fake/gomod\n")}, nil
 		}
-	case "make":
-		h.makeEnv = append(h.makeEnv, c.Env)
-		return execx.Output{}, nil
 	case "om":
 		if c.Args[0] == "version" {
 			return execx.Output{Stdout: []byte("om version 0.9.9\n")}, nil
@@ -155,6 +155,14 @@ func (h *harness) handle(c execx.Call) (execx.Output, error) {
 		return execx.Output{}, nil
 	}
 	return execx.Output{}, fmt.Errorf("unexpected command %s", c.Line())
+}
+
+// handleVerify is the fake VerifyX: the corpus verify command (make) runs here.
+func (h *harness) handleVerify(c execx.Call) (execx.Output, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.makeEnv = append(h.makeEnv, c.Env)
+	return execx.Output{}, nil
 }
 
 func (h *harness) eval(args ...string) int {
@@ -275,6 +283,18 @@ func TestCorpusYesBuildsManifest(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(h.dir, "scratch", "b1-seeded")); err == nil {
 		t.Fatal("checkout left behind")
+	}
+}
+
+func TestCorpusPassesVerifyXToBuild(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	if code := h.eval(h.corpusArgs("--yes")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	// A verify that reached the git fake would fail on make and the exit would be 2.
+	if len(h.verify.Calls()) == 0 {
+		t.Fatal("verify never ran on VerifyX")
 	}
 }
 

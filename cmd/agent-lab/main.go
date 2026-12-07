@@ -31,7 +31,7 @@ func run(args []string, now time.Time) int {
 		}
 		return runEval(args[1:], evalDeps{
 			X: execx.OS{}, Now: time.Now, Stdout: os.Stdout, Stderr: os.Stderr,
-			Getenv: os.Getenv, Home: home, Commit: harnessCommit(settings),
+			Getenv: os.Getenv, VerifyX: execx.OS{Drop: execx.Scrub}, Home: home, Commit: harnessCommit(settings),
 		})
 	}
 	if len(args) < 2 || args[0] != "ledger" || args[1] != "reconcile" {
