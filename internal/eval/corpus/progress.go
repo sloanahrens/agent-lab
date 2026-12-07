@@ -1,10 +1,13 @@
 package corpus
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"strings"
 )
 
 // ProgressEntry is what the build decided for one landing: the Case kept, or
@@ -37,4 +40,47 @@ func AppendProgress(path string, e ProgressEntry) error {
 		err = f.Sync()
 	}
 	return errors.Join(err, f.Close())
+}
+
+// ProgressKey identifies one run's decisions: rig, seed, ledger and cutoff.
+type ProgressKey struct {
+	Rig          string
+	Seed         int64
+	LedgerSHA256 string
+	MinLandedAt  string
+}
+
+// LoadProgress returns the decisions AppendProgress recorded, keyed by landed
+// commit. An absent file is an empty map; a cut-off final line (no newline) is
+// ignored and truncated. A bad line or differing key errors, naming path and line.
+func LoadProgress(path string, want ProgressKey) (map[string]ProgressEntry, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]ProgressEntry{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("corpus: read progress %s: %w", path, err)
+	}
+	end := len(b)
+	if end > 0 && b[end-1] != '\n' {
+		end = bytes.LastIndexByte(b, '\n') + 1
+		if err := os.Truncate(path, int64(end)); err != nil {
+			return nil, fmt.Errorf("corpus: truncate progress %s: %w", path, err)
+		}
+	}
+	out := map[string]ProgressEntry{}
+	for n, line := range strings.Split(string(b[:end]), "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		var e ProgressEntry
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			return nil, fmt.Errorf("corpus: progress %s line %d: %w", path, n+1, err)
+		}
+		if e.Rig != want.Rig || e.Seed != want.Seed || e.LedgerSHA256 != want.LedgerSHA256 || e.MinLandedAt != want.MinLandedAt {
+			return nil, fmt.Errorf("corpus: progress %s line %d: entry belongs to a different run", path, n+1)
+		}
+		out[e.LandedCommit] = e
+	}
+	return out, nil
 }
