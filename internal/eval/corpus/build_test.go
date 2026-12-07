@@ -87,8 +87,11 @@ func TestBuildHappyPath(t *testing.T) {
 		}
 		beads[c.Bead] = true
 	}
-	if l.adds != 2 || l.removes != 2 {
-		t.Fatalf("worktrees: %d added, %d removed (unmodified must not be materialized)", l.adds, l.removes)
+	if l.verifies[selS[0].Row.Bead+"-base"] != 1 || l.verifies[selS[1].Row.Bead+"-base"] != 1 {
+		t.Fatalf("base verifies %v, want one per used landing", l.verifies)
+	}
+	if l.adds != 4 || l.removes != 4 {
+		t.Fatalf("worktrees: %d added, %d removed (2 base checks and 2 mutants, all removed)", l.adds, l.removes)
 	}
 }
 
@@ -130,6 +133,37 @@ func TestBuildFailingFirstCandidateFallsThrough(t *testing.T) {
 	}
 }
 
+func TestBuildBaseFailureDropsLandingAndUsesSpare(t *testing.T) {
+	t.Parallel()
+	o := buildOpts(t)
+	selS, _ := selectFor(t, newLab(nil), o, buildRows())
+	doomed := selS[0].Row.Bead
+	l := newLab(func(dir string, _ []byte) (execx.Output, error) {
+		if filepath.Base(dir) == doomed+"-base" {
+			return execx.Output{Exit: 1, Stderr: []byte("base down")}, nil
+		}
+		return execx.Output{}, nil
+	})
+	var logs []string
+	o.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+	m, err := Build(context.Background(), l.Fake, o, buildRows())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.verifies[doomed+"-base"] != 1 || l.verifies[doomed+"-seeded"] != 0 {
+		t.Fatalf("verifies %v: the base must run once and no mutant may be materialized", l.verifies)
+	}
+	if m.Cases[0].Bead != selS[1].Row.Bead || m.Cases[1].Bead != selS[2].Row.Bead {
+		t.Fatalf("seeded beads %s/%s, want the spares %s/%s", m.Cases[0].Bead, m.Cases[1].Bead, selS[1].Row.Bead, selS[2].Row.Bead)
+	}
+	if log := strings.Join(logs, "\n"); !strings.Contains(log, "dropping "+doomed+": base failed") || !strings.Contains(log, "base down") {
+		t.Fatalf("log %q does not name %s, base failed and the error", logs, doomed)
+	}
+	if l.adds != l.removes {
+		t.Fatalf("leaked worktrees: %d added %d removed", l.adds, l.removes)
+	}
+}
+
 func TestBuildDropsLandingAfterMaxTriesAndUsesSpare(t *testing.T) {
 	o := buildOpts(t)
 	rows := buildRows()
@@ -164,7 +198,12 @@ func TestBuildDropsLandingAfterMaxTriesAndUsesSpare(t *testing.T) {
 
 func TestBuildSparesExhausted(t *testing.T) {
 	o := buildOpts(t)
-	l := newLab(func(string, []byte) (execx.Output, error) { return execx.Output{Exit: 1}, nil })
+	l := newLab(func(dir string, _ []byte) (execx.Output, error) {
+		if strings.HasSuffix(filepath.Base(dir), "-seeded") {
+			return execx.Output{Exit: 1}, nil
+		}
+		return execx.Output{}, nil
+	})
 	_, err := Build(context.Background(), l.Fake, o, buildRows())
 	if err == nil || !strings.Contains(err.Error(), "verified") {
 		t.Fatalf("err %v", err)
@@ -175,17 +214,36 @@ func TestBuildSparesExhausted(t *testing.T) {
 }
 
 func TestBuildNonVerifyErrorAborts(t *testing.T) {
-	o := buildOpts(t)
-	l := newLab(func(string, []byte) (execx.Output, error) { return execx.Output{}, errors.New("make missing") })
-	_, err := Build(context.Background(), l.Fake, o, buildRows())
-	if err == nil || errors.Is(err, ErrVerifyFailed) || !strings.Contains(err.Error(), "make missing") {
-		t.Fatalf("err %v", err)
-	}
-	if l.verifies["b1-seeded"]+l.verifies["b2-seeded"]+l.verifies["b3-seeded"]+l.verifies["b4-seeded"]+l.verifies["b5-seeded"]+l.verifies["b6-seeded"] != 1 {
-		t.Fatalf("kept going after a hard error: %v", l.verifies)
-	}
-	if l.adds != l.removes {
-		t.Fatalf("leaked worktrees: %d/%d", l.adds, l.removes)
+	t.Parallel()
+	selS, _ := selectFor(t, newLab(nil), buildOpts(t), buildRows())
+	first := selS[0].Row.Bead
+	for _, tc := range []struct {
+		name, want string
+		keys       int
+	}{
+		{"base", first + "-base", 1},
+		{"mutant", first + "-seeded", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			o := buildOpts(t)
+			l := newLab(func(dir string, _ []byte) (execx.Output, error) {
+				if filepath.Base(dir) == tc.want {
+					return execx.Output{}, errors.New("make missing")
+				}
+				return execx.Output{}, nil
+			})
+			_, err := Build(context.Background(), l.Fake, o, buildRows())
+			if err == nil || errors.Is(err, ErrVerifyFailed) || !strings.Contains(err.Error(), "make missing") {
+				t.Fatalf("err %v", err)
+			}
+			if l.verifies[tc.want] != 1 || len(l.verifies) != tc.keys {
+				t.Fatalf("verifies %v, want %s once and nothing after it", l.verifies, tc.want)
+			}
+			if l.adds != l.removes {
+				t.Fatalf("leaked worktrees: %d/%d", l.adds, l.removes)
+			}
+		})
 	}
 }
 
