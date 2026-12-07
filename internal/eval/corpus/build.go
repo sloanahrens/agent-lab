@@ -71,7 +71,6 @@ func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) 
 			return Manifest{}, err
 		}
 		if !ok {
-			logf("dropping %s: no mutant passed verification", l.Row.Bead)
 			continue
 		}
 		m.Cases = append(m.Cases, c)
@@ -140,9 +139,24 @@ func landingCase(o BuildOptions, l Landing) Case {
 	return Case{Rig: o.Rig, Bead: l.Row.Bead, Base: l.Base, Landed: l.Row.LandedCommit, Recorded: l.Row.OmVerdict}
 }
 
-// seedLanding tries mutation candidates of landing l (index i in the seeded
-// list) until one passes verification. ok is false if none did.
+// verifyBase verifies landing l's unmodified commit once, as the Unmodified
+// case <bead>-base, so a landing whose base fails is dropped before any mutant.
+func verifyBase(ctx context.Context, x execx.Exec, o BuildOptions, l Landing) error {
+	c := landingCase(o, l)
+	c.ID, c.Kind = l.Row.Bead+"-base", Unmodified
+	return verifyCase(ctx, x, o, c)
+}
+
+// seedLanding verifies l's base, then tries its mutation candidates until one
+// passes; ok is false and the drop logged if the base or every mutant failed.
 func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, i int, l Landing, logf func(string, ...any)) (Case, bool, error) {
+	if err := verifyBase(ctx, x, o, l); err != nil {
+		if !errors.Is(err, ErrVerifyFailed) {
+			return Case{}, false, err
+		}
+		logf("dropping %s: base failed: %v", l.Row.Bead, err)
+		return Case{}, false, nil
+	}
 	remaining, err := candidatesFor(ctx, x, o, l)
 	if err != nil {
 		return Case{}, false, err
@@ -172,6 +186,7 @@ func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, i int, l Lan
 		}
 		logf("%s: %s at %s:%d rejected: %v", l.Row.Bead, pick.Op, pick.File, pick.Line, err)
 	}
+	logf("dropping %s: no mutant passed verification", l.Row.Bead)
 	return Case{}, false, nil
 }
 
