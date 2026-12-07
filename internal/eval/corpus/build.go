@@ -16,10 +16,10 @@ import (
 // Seeded/2); MaxTries is how many mutation candidates are tried per landing
 // (0 means 5). MinLandedAt is an RFC 3339 cutoff: rows landed before it, and
 // rows whose landed_at does not parse, are dropped before selection (empty means
-// no cutoff).
+// no cutoff). Progress names a JSON-lines file of decisions Build reuses and appends.
 type BuildOptions struct {
 	Repo, Rig, Scratch, LedgerSHA256 string
-	MinLandedAt                      string
+	MinLandedAt, Progress            string
 	Seed                             int64
 	Seeded, Unmodified, MinGoAdded   int
 	Spare                            int
@@ -30,7 +30,7 @@ type BuildOptions struct {
 }
 
 // Build selects landings from rows and returns the manifest: Seeded cases whose
-// mutant passed verification, then Unmodified cases. Nothing is saved.
+// mutant passed verification, then Unmodified cases; only o.Progress is written.
 func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) (Manifest, error) {
 	switch {
 	case o.Repo == "" || o.Rig == "" || o.Scratch == "":
@@ -56,6 +56,13 @@ func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) 
 	if err := checkVerify(o.Verify); err != nil {
 		return Manifest{}, err
 	}
+	var decided map[string]ProgressEntry
+	if o.Progress != "" {
+		var err error
+		if decided, err = LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, MinLandedAt: o.MinLandedAt}); err != nil {
+			return Manifest{}, err
+		}
+	}
 	rows, err := sinceCutoff(o.MinLandedAt, rows, logf)
 	if err != nil {
 		return Manifest{}, err
@@ -70,7 +77,7 @@ func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) 
 		if len(m.Cases) == o.Seeded {
 			break
 		}
-		c, ok, err := seedLanding(ctx, x, o, i, l, logf)
+		c, ok, err := seedLanding(ctx, x, o, decided, i, l, logf)
 		if err != nil {
 			return Manifest{}, err
 		}
@@ -151,15 +158,35 @@ func verifyBase(ctx context.Context, x execx.Exec, o BuildOptions, l Landing) er
 	return verifyCase(ctx, x, o, c)
 }
 
+// record appends l's decision to o.Progress (c kept, reason drop) when set.
+func record(o BuildOptions, l Landing, c *Case, reason string) error {
+	if o.Progress == "" {
+		return nil
+	}
+	return AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, MinLandedAt: o.MinLandedAt, LandedCommit: l.Row.LandedCommit, Bead: l.Row.Bead, Case: c, Reason: reason})
+}
+
 // seedLanding verifies l's base, then tries its mutation candidates until one
 // passes; ok is false and the drop logged if the base or every mutant failed.
-func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, i int, l Landing, logf func(string, ...any)) (Case, bool, error) {
+// A decision in decided is reused; a new one is recorded unless an error aborts.
+func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, decided map[string]ProgressEntry, i int, l Landing, logf func(string, ...any)) (Case, bool, error) {
+	if prev, ok := decided[l.Row.LandedCommit]; ok {
+		switch {
+		case prev.Case != nil && prev.Reason == "":
+			return *prev.Case, true, nil
+		case prev.Case == nil && prev.Reason != "":
+			logf("reusing drop of %s: %s", l.Row.Bead, prev.Reason)
+			return Case{}, false, nil
+		default:
+			return Case{}, false, fmt.Errorf("corpus: progress %s: entry for %s does not hold exactly one decision", o.Progress, l.Row.LandedCommit)
+		}
+	}
 	if err := verifyBase(ctx, x, o, l); err != nil {
 		if !errors.Is(err, ErrVerifyFailed) {
 			return Case{}, false, err
 		}
 		logf("dropping %s: base failed: %v", l.Row.Bead, err)
-		return Case{}, false, nil
+		return Case{}, false, record(o, l, nil, "base failed")
 	}
 	remaining, err := candidatesFor(ctx, x, o, l)
 	if err != nil {
@@ -183,6 +210,9 @@ func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, i int, l Lan
 		err := verifyCase(ctx, x, o, c)
 		if err == nil {
 			c.Verified = true
+			if err := record(o, l, &c, ""); err != nil {
+				return Case{}, false, err
+			}
 			return c, true, nil
 		}
 		if !errors.Is(err, ErrVerifyFailed) {
@@ -191,7 +221,7 @@ func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, i int, l Lan
 		logf("%s: %s at %s:%d rejected: %v", l.Row.Bead, pick.Op, pick.File, pick.Line, err)
 	}
 	logf("dropping %s: no mutant passed verification", l.Row.Bead)
-	return Case{}, false, nil
+	return Case{}, false, record(o, l, nil, "no mutant passed")
 }
 
 func verifyCase(ctx context.Context, x execx.Exec, o BuildOptions, c Case) error {

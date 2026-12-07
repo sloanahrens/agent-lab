@@ -402,3 +402,85 @@ func TestBuildNilVerifyExecUsesBuildExec(t *testing.T) {
 		t.Fatal("verify did not run on the Exec passed to Build")
 	}
 }
+
+func TestBuildProgressResume(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, fail string }{
+		{"kept", ""}, {"base-failed drop", "-base"}, {"no-mutant drop", "-seeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			o := buildOpts(t)
+			o.Progress = filepath.Join(t.TempDir(), "progress.jsonl")
+			sel, _ := selectFor(t, newLab(nil), o, buildRows())
+			decide := func(d string, _ []byte) (execx.Output, error) {
+				if tc.fail != "" && filepath.Base(d) == sel[0].Row.Bead+tc.fail {
+					return execx.Output{Exit: 1}, nil
+				}
+				return execx.Output{}, nil
+			}
+			stop := func(d string, _ []byte) (execx.Output, error) {
+				if filepath.Base(d) == sel[1].Row.Bead+"-base" {
+					return execx.Output{}, errors.New("git broke")
+				}
+				return decide(d, nil)
+			}
+			if _, err := Build(context.Background(), newLab(stop).Fake, o, buildRows()); err == nil {
+				t.Fatal("the first run did not abort")
+			}
+			resume := newLab(nil)
+			m, err := Build(context.Background(), resume.Fake, o, buildRows())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resume.verifies[sel[0].Row.Bead+"-base"] != 0 || resume.verifies[sel[0].Row.Bead+"-seeded"] != 0 {
+				t.Fatalf("the decided landing was verified again: %v", resume.verifies)
+			}
+			if resume.verifies[sel[1].Row.Bead+"-base"] != 1 {
+				t.Fatalf("the aborted landing was not retried: %v", resume.verifies)
+			}
+			plain := o
+			plain.Progress = ""
+			want, err := Build(context.Background(), newLab(decide).Fake, plain, buildRows())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(m, want) {
+				t.Fatalf("resumed manifest differs:\n%+v\n%+v", m, want)
+			}
+		})
+	}
+}
+
+func TestBuildProgressFileErrorAborts(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		path func(*testing.T, BuildOptions) string
+		runs int
+	}{
+		{"load", func(t *testing.T, _ BuildOptions) string { return t.TempDir() }, 0},
+		{"append", func(t *testing.T, _ BuildOptions) string { return filepath.Join(t.TempDir(), "missing", "p") }, 2},
+		{"no decision", func(t *testing.T, o BuildOptions) string {
+			sel, _ := selectFor(t, newLab(nil), o, buildRows())
+			p := filepath.Join(t.TempDir(), "p")
+			if err := AppendProgress(p, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, LandedCommit: sel[0].Row.LandedCommit}); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			o := buildOpts(t)
+			o.Progress = tc.path(t, o)
+			l := newLab(nil)
+			if _, err := Build(context.Background(), l.Fake, o, buildRows()); err == nil || !strings.Contains(err.Error(), o.Progress) {
+				t.Fatalf("err %v", err)
+			}
+			if len(l.verifies) != tc.runs {
+				t.Fatalf("verifies %v, want %d runs", l.verifies, tc.runs)
+			}
+		})
+	}
+}
