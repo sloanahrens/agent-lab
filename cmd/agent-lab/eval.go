@@ -36,7 +36,8 @@ const (
 // run no real process and touch no real environment.
 type evalDeps struct {
 	X              execx.Exec
-	VerifyX        execx.Exec // runs the corpus verify command; nil means X
+	VerifyX        execx.Exec         // runs the corpus verify command; nil means X
+	Remove         func(string) error // removes the corpus progress file; nil means os.Remove
 	Now            func() time.Time
 	Stdout, Stderr io.Writer
 	Getenv         func(string) string
@@ -209,8 +210,9 @@ func evalCorpus(args []string, d evalDeps) error {
 	}
 	defer os.RemoveAll(home)
 
+	progress := *out + ".progress.jsonl"
 	m, err := corpus.Build(ctx, d.X, corpus.BuildOptions{
-		Repo: *repo, Rig: "gastown", Scratch: sd, LedgerSHA256: sum, MinLandedAt: *since, VerifyExec: d.VerifyX,
+		Repo: *repo, Rig: "gastown", Scratch: sd, LedgerSHA256: sum, MinLandedAt: *since, VerifyExec: d.VerifyX, Progress: progress,
 		Seed: *seed, Seeded: cfg.Seeded, Unmodified: cfg.Unmodified, MinGoAdded: cfg.MinGoAdded,
 		Verify: corpus.VerifyOptions{Cmd: cfg.VerifyCmd, Timeout: cfg.VerifyTimeout(), Home: home, GoCache: gocache, GoModCache: gomod},
 		Log:    func(format string, a ...any) { fmt.Fprintf(d.Stderr, "corpus: "+format+"\n", a...) },
@@ -223,6 +225,13 @@ func evalCorpus(args []string, d evalDeps) error {
 	}
 	s, u := m.Counts()
 	fmt.Fprintf(d.Stdout, "corpus: wrote %s: %d seeded, %d unmodified cases\n", *out, s, u)
+	remove := d.Remove
+	if remove == nil {
+		remove = os.Remove
+	}
+	if err := remove(progress); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("corpus: remove progress %s: %w", progress, err)
+	}
 	return nil
 }
 

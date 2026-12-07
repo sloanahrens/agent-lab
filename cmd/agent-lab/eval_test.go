@@ -72,6 +72,7 @@ type harness struct {
 	reviewArgs [][]string
 	reviewEnv  [][]string
 	worktrees  int
+	verifyExit int
 }
 
 func newHarness(t *testing.T) *harness {
@@ -162,7 +163,7 @@ func (h *harness) handleVerify(c execx.Call) (execx.Output, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.makeEnv = append(h.makeEnv, c.Env)
-	return execx.Output{}, nil
+	return execx.Output{Exit: h.verifyExit}, nil
 }
 
 func (h *harness) eval(args ...string) int {
@@ -172,6 +173,7 @@ func (h *harness) eval(args ...string) int {
 }
 
 func (h *harness) manifestPath() string { return filepath.Join(h.dir, "manifest.json") }
+func (h *harness) progressPath() string { return h.manifestPath() + ".progress.jsonl" }
 func (h *harness) resultsRoot() string  { return filepath.Join(h.dir, "results") }
 
 // unmodifiedManifest saves a manifest of n unmodified cases and returns it.
@@ -295,6 +297,51 @@ func TestCorpusPassesVerifyXToBuild(t *testing.T) {
 	// A verify that reached the git fake would fail on make and the exit would be 2.
 	if len(h.verify.Calls()) == 0 {
 		t.Fatal("verify never ran on VerifyX")
+	}
+}
+
+func TestCorpusSuccessSavesManifestAndRemovesProgress(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	if code := h.eval(h.corpusArgs("--yes")...); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, h.stderr.String())
+	}
+	if _, err := corpus.Load(h.manifestPath()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(h.progressPath()); !os.IsNotExist(err) {
+		t.Fatalf("progress file after a saved manifest: %v", err)
+	}
+}
+
+func TestCorpusFailedBuildKeepsProgressWritesNoManifest(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	// Every verify exits 1, so each landing is dropped with its decision recorded and Build errors.
+	h.verifyExit = 1
+	if code := h.eval(h.corpusArgs("--yes")...); code != 2 {
+		t.Fatalf("exit %d, want 2; stderr %s", code, h.stderr.String())
+	}
+	if _, err := os.Stat(h.progressPath()); err != nil {
+		t.Fatalf("progress file after a failed build: %v", err)
+	}
+	if _, err := os.Stat(h.manifestPath()); !os.IsNotExist(err) {
+		t.Fatalf("manifest after a failed build: %v", err)
+	}
+}
+
+func TestCorpusFailedRemoveAfterSaveNamesFile(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.d.Remove = func(string) error { return fmt.Errorf("permission denied") }
+	if code := h.eval(h.corpusArgs("--yes")...); code != 2 {
+		t.Fatalf("exit %d, want 2; stderr %s", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stderr.String(), h.progressPath()) {
+		t.Fatalf("stderr %q does not name %s", h.stderr.String(), h.progressPath())
+	}
+	if _, err := corpus.Load(h.manifestPath()); err != nil {
+		t.Fatalf("manifest not saved before the failed removal: %v", err)
 	}
 }
 
