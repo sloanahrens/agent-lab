@@ -3,10 +3,43 @@ package execx
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestOSEnvironment(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name            string
+		drop            func([]string) []string
+		parent, entries []string
+		want            []string
+	}{
+		{
+			name:    "nil Drop yields the parent then the entries",
+			parent:  []string{"A=1", "B=2"},
+			entries: []string{"C=3"},
+			want:    []string{"A=1", "B=2", "C=3"},
+		},
+		{
+			name:    "Drop filters the parent only",
+			drop:    Scrub,
+			parent:  []string{"GT_ROLE=polecat", "A=1"},
+			entries: []string{"GT_ROLE=call"},
+			want:    []string{"A=1", "GT_ROLE=call"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := (OS{Drop: tt.drop}).environment(tt.parent, tt.entries); !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("environment() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestOSCapturesOutputAndExit(t *testing.T) {
 	out, err := OS{}.Run(context.Background(), "", nil, "sh", "-c", "echo hi; echo bad 1>&2; exit 3")

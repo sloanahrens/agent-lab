@@ -27,13 +27,26 @@ type Exec interface {
 }
 
 // OS runs commands for real.
-type OS struct{}
+type OS struct {
+	// Drop, when non-nil, filters the parent environment before the call's entries are added.
+	Drop func([]string) []string
+}
+
+// environment assembles the child environment: the parent, filtered by Drop
+// when one is set, followed by the call's entries, which are never filtered.
+func (o OS) environment(parent, entries []string) []string {
+	if o.Drop != nil {
+		parent = o.Drop(parent)
+	}
+	out := make([]string, 0, len(parent)+len(entries))
+	return append(append(out, parent...), entries...)
+}
 
 // Run implements Exec.
-func (OS) Run(ctx context.Context, dir string, env []string, name string, args ...string) (Output, error) {
+func (o OS) Run(ctx context.Context, dir string, env []string, name string, args ...string) (Output, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = o.environment(os.Environ(), env)
 	var so, se bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &so, &se
 	err := cmd.Run()
