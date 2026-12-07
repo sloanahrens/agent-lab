@@ -2,24 +2,28 @@ package execx
 
 import "strings"
 
-// scrubbedExact names the environment variables a verify command may not
-// inherit, beyond the GT_, BD_ and BEADS_ prefixes.
-var scrubbedExact = map[string]struct{}{
-	"DOCKER_HOST": {}, "DOCKER_CONTEXT": {}, "DOCKER_CONFIG": {}, "KUBECONFIG": {},
-	"XDG_CONFIG_HOME": {}, "XDG_DATA_HOME": {}, "XDG_STATE_HOME": {}, "XDG_CACHE_HOME": {},
-	"XDG_RUNTIME_DIR": {}, "TMUX": {}, "TMUX_PANE": {}, "TMUX_TMPDIR": {},
-	"CLAUDE_CONFIG_DIR": {}, "ANTHROPIC_API_KEY": {}, "ANTHROPIC_AUTH_TOKEN": {},
-	"DEEPSEEK_API_KEY": {}, "FORGEJO_TOKEN": {}, "SSH_AUTH_SOCK": {},
+// keptVars names the environment variables a verify command may inherit, by
+// exact name. Scrub drops every other entry.
+var keptVars = map[string]struct{}{
+	"PATH": {}, "HOME": {}, "TMPDIR": {}, "SHELL": {}, "USER": {},
+	"LOGNAME": {}, "LANG": {}, "LC_ALL": {}, "LC_CTYPE": {},
+	"GOCACHE": {}, "GOMODCACHE": {}, "GOPATH": {}, "GOFLAGS": {},
+	"GOTOOLCHAIN": {}, "GOPROXY": {}, "GOSUMDB": {}, "GOENV": {},
+	"CGO_ENABLED": {}, "CGO_CFLAGS": {}, "CGO_CPPFLAGS": {}, "CGO_LDFLAGS": {},
 }
 
-// Scrub returns the entries of environ that a verify command may inherit, in
-// their original order. It drops the town, beads, Docker, cluster, terminal,
-// editor and credential variables and keeps everything else. It reads nothing
+// Scrub returns the entries of environ whose name is one of keptVars, in their
+// original order. It keeps exactly PATH, HOME, TMPDIR, SHELL, USER, LOGNAME,
+// LANG, LC_ALL, LC_CTYPE, GOCACHE, GOMODCACHE, GOPATH, GOFLAGS, GOTOOLCHAIN,
+// GOPROXY, GOSUMDB, GOENV, CGO_ENABLED, CGO_CFLAGS, CGO_CPPFLAGS and
+// CGO_LDFLAGS, and drops every other entry, so a verify command that runs
+// mutated code inherits no town, Docker, cluster or credential variable. An
+// entry with no "=" is judged by the whole entry as its name. It reads nothing
 // from the process: the caller passes the environment.
 func Scrub(environ []string) []string {
 	kept := make([]string, 0, len(environ))
 	for _, entry := range environ {
-		if scrubbed(entry) {
+		if !keptName(entry) {
 			continue
 		}
 		kept = append(kept, entry)
@@ -27,16 +31,13 @@ func Scrub(environ []string) []string {
 	return kept
 }
 
-// scrubbed reports whether entry names a variable Scrub drops. An entry with
+// keptName reports whether entry names a variable Scrub keeps. An entry with
 // no "=" is all name.
-func scrubbed(entry string) bool {
+func keptName(entry string) bool {
 	name := entry
 	if i := strings.IndexByte(entry, '='); i >= 0 {
 		name = entry[:i]
 	}
-	if strings.HasPrefix(name, "GT_") || strings.HasPrefix(name, "BD_") || strings.HasPrefix(name, "BEADS_") {
-		return true
-	}
-	_, ok := scrubbedExact[name]
+	_, ok := keptVars[name]
 	return ok
 }

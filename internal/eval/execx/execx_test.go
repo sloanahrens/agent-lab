@@ -26,9 +26,9 @@ func TestOSEnvironment(t *testing.T) {
 		{
 			name:    "Drop filters the parent only",
 			drop:    Scrub,
-			parent:  []string{"GT_ROLE=polecat", "A=1"},
+			parent:  []string{"GT_ROLE=polecat", "PATH=/bin"},
 			entries: []string{"GT_ROLE=call"},
-			want:    []string{"A=1", "GT_ROLE=call"},
+			want:    []string{"PATH=/bin", "GT_ROLE=call"},
 		},
 	}
 	for _, tt := range tests {
