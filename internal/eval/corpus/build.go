@@ -25,6 +25,7 @@ type BuildOptions struct {
 	Spare                            int
 	MaxTries                         int
 	Verify                           VerifyOptions
+	VerifyExec                       execx.Exec // runs the Verify command; nil means the Exec passed to Build
 	Log                              func(format string, args ...any)
 }
 
@@ -44,6 +45,9 @@ func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) 
 	}
 	if o.MaxTries == 0 {
 		o.MaxTries = 5
+	}
+	if o.VerifyExec == nil {
+		o.VerifyExec = x
 	}
 	logf := o.Log
 	if logf == nil {
@@ -195,7 +199,7 @@ func verifyCase(ctx context.Context, x execx.Exec, o BuildOptions, c Case) error
 	if err != nil {
 		return err
 	}
-	verr := Verify(ctx, x, co, o.Verify)
+	verr := Verify(ctx, o.VerifyExec, co, o.Verify)
 	if cerr := cleanup(); cerr != nil && verr == nil {
 		return cerr
 	}
