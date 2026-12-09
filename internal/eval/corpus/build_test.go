@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -547,6 +548,8 @@ func TestBuildMaxPerOp(t *testing.T) {
 		}
 		srcFor := map[string]string{sel[2].Row.LandedCommit + ":pkg/x_test.go": "package x\n"}
 		l := newCapLab(srcFor)
+		var logs []string
+		o.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
 		m, err := Build(context.Background(), l.Fake, o, buildRows())
 		if err != nil {
 			t.Fatal(err)
@@ -554,8 +557,12 @@ func TestBuildMaxPerOp(t *testing.T) {
 		if m.Cases[0].Bead != sel[0].Row.Bead || m.Cases[0].Mutation.Op == string(mutate.OffByOne) || m.Cases[1].Bead != sel[1].Row.Bead || m.Cases[2].Bead != sel[3].Row.Bead {
 			t.Fatalf("seeded cases %+v: want off-by-one held back and the recorded case kept", m.Cases[:3])
 		}
-		if l.verifies[sel[2].Row.Bead+"-seeded"] != 0 {
-			t.Fatalf("verifies %v: the capped landing must be skipped", l.verifies)
+		if l.verifies[sel[2].Row.Bead+"-base"] != 0 || l.verifies[sel[2].Row.Bead+"-seeded"] != 0 {
+			t.Fatalf("verifies %v: the capped landing must be skipped before any base or mutant check", l.verifies)
+		}
+		skip := "skipping " + sel[2].Row.Bead + ": capped by MaxPerOp 1, no base check run"
+		if !slices.Contains(logs, skip) {
+			t.Fatalf("logs %q: want the skip line %q", logs, skip)
 		}
 		decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256})
 		if err != nil {
@@ -571,12 +578,16 @@ func TestBuildMaxPerOp(t *testing.T) {
 		o.Seeded, o.MaxPerOp, o.Progress = 2, 1, filepath.Join(t.TempDir(), "p")
 		sel, _ := selectFor(t, newLab(nil), o, buildRows())
 		srcFor := map[string]string{sel[1].Row.LandedCommit + ":pkg/x.go": "package x\n", sel[1].Row.LandedCommit + ":pkg/x_test.go": "package x\n"}
-		m, err := Build(context.Background(), newCapLab(srcFor).Fake, o, buildRows())
+		l := newCapLab(srcFor)
+		m, err := Build(context.Background(), l.Fake, o, buildRows())
 		if err != nil {
 			t.Fatal(err)
 		}
 		if m.Cases[0].Bead != sel[0].Row.Bead || m.Cases[1].Bead != sel[2].Row.Bead {
 			t.Fatalf("seeded cases %v, want %s then %s past the drop", []string{m.Cases[0].Bead, m.Cases[1].Bead}, sel[0].Row.Bead, sel[2].Row.Bead)
+		}
+		if l.verifies[sel[1].Row.Bead+"-base"] != 1 || l.verifies[sel[1].Row.Bead+"-seeded"] != 0 {
+			t.Fatalf("verifies %v: a landing with no candidate still runs its base check and no mutant", l.verifies)
 		}
 		decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256})
 		if err != nil {
@@ -586,9 +597,24 @@ func TestBuildMaxPerOp(t *testing.T) {
 			t.Fatalf("decision %+v, want a recorded no-mutant drop", e)
 		}
 	})
+	t.Run("candidates error under a cap aborts before the base run", func(t *testing.T) {
+		t.Parallel()
+		o := buildOpts(t)
+		o.MaxPerOp = 1
+		l := newCapLab(nil)
+		l.showFail = true
+		if _, err := Build(context.Background(), l.Fake, o, buildRows()); err == nil {
+			t.Fatal("a candidate listing error was ignored")
+		}
+		if len(l.verifies) != 0 {
+			t.Fatalf("verifies %v: the listing error must return before any base check", l.verifies)
+		}
+	})
 	t.Run("zero unchanged and negative rejected", func(t *testing.T) {
 		t.Parallel()
 		o := buildOpts(t)
+		var logs []string
+		o.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
 		m, err := Build(context.Background(), newLab(nil).Fake, o, buildRows())
 		if err != nil {
 			t.Fatal(err)
@@ -597,6 +623,11 @@ func TestBuildMaxPerOp(t *testing.T) {
 			w, _ := mutate.Choose(labCands(t), o.Seed+int64(i))
 			if c.Mutation.Op != string(w.Op) || c.Mutation.Offset != w.Offset {
 				t.Fatalf("case %d %+v, want the unfiltered pick %+v", i, *c.Mutation, w)
+			}
+		}
+		for _, s := range logs {
+			if strings.Contains(s, "skipping") {
+				t.Fatalf("log %q: nothing is skipped with MaxPerOp 0", s)
 			}
 		}
 		l := newLab(nil)
