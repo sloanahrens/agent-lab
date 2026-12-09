@@ -6,30 +6,24 @@ import (
 )
 
 // CheckJobManifest refuses a Kubernetes manifest whose container image lines
-// are not registry digests or whose imagePullPolicy cannot pull. It scans the
-// text line by line, reports the first problem in file order with its 1-based
-// line number where a line is at fault, and reads only manifest. A manifest
-// with an image line and no imagePullPolicy is accepted: the Kubernetes
-// default for a digest is IfNotPresent.
+// are not registry digests or whose imagePullPolicy cannot pull. It returns the
+// first problem in file order with its 1-based line number where a line is at
+// fault. A digest image with no imagePullPolicy is accepted: the Kubernetes
+// default is IfNotPresent.
 func CheckJobManifest(manifest []byte) error {
 	sawImage := false
 	for i, line := range strings.Split(string(manifest), "\n") {
-		trimmed := strings.TrimLeft(line, " \t")
-		switch {
-		case strings.HasPrefix(trimmed, "- image:"):
-			if err := checkManifestImage(trimmed[len("- image:"):], i+1); err != nil {
-				return err
-			}
-			sawImage = true
-		case strings.HasPrefix(trimmed, "image:"):
-			if err := checkManifestImage(trimmed[len("image:"):], i+1); err != nil {
-				return err
-			}
-			sawImage = true
-		case strings.HasPrefix(trimmed, "imagePullPolicy:"):
-			policy := manifestValue(trimmed[len("imagePullPolicy:"):])
-			if policy != "IfNotPresent" && policy != "Always" {
-				return fmt.Errorf("corpus: manifest line %d: imagePullPolicy %q: want IfNotPresent or Always", i+1, policy)
+		for _, kv := range manifestKeys(line) {
+			switch kv.key {
+			case "image":
+				sawImage = true
+				if err := ValidateImageRef(kv.value); err != nil {
+					return fmt.Errorf("corpus: manifest line %d: %w", i+1, err)
+				}
+			case "imagePullPolicy":
+				if kv.value != "IfNotPresent" && kv.value != "Always" {
+					return fmt.Errorf("corpus: manifest line %d: imagePullPolicy %q: want IfNotPresent or Always", i+1, kv.value)
+				}
 			}
 		}
 	}
@@ -39,11 +33,44 @@ func CheckJobManifest(manifest []byte) error {
 	return nil
 }
 
-func checkManifestImage(rest string, line int) error {
-	if err := ValidateImageRef(manifestValue(rest)); err != nil {
-		return fmt.Errorf("corpus: manifest line %d: %w", line, err)
+type manifestKeyValue struct{ key, value string }
+
+// manifestKeys returns the image and imagePullPolicy keys a line sets, in
+// order. Leading whitespace and sequence "-" markers are ignored, and a flow or
+// JSON mapping is read by its comma-separated entries, so "- image:", "-  image:",
+// {image: ...} and {"image": "..."} are all scanned. A line whose first non-space
+// text is # is a comment and sets nothing.
+func manifestKeys(line string) []manifestKeyValue {
+	body := strings.TrimLeft(line, "- \t")
+	if body == "" || body[0] == '#' {
+		return nil
 	}
-	return nil
+	if kv, ok := keyValue(body); ok {
+		return []manifestKeyValue{kv}
+	}
+	i := strings.IndexByte(body, '{')
+	if i < 0 {
+		return nil
+	}
+	entries := strings.NewReplacer("{", "", "}", "", "[", "", "]", "").Replace(body[i:])
+	var kvs []manifestKeyValue
+	for _, entry := range strings.Split(entries, ",") {
+		if kv, ok := keyValue(entry); ok {
+			kvs = append(kvs, kv)
+		}
+	}
+	return kvs
+}
+
+// keyValue reads s as one key and its value when the key is image or
+// imagePullPolicy. The key may be quoted, as JSON spells it.
+func keyValue(s string) (manifestKeyValue, bool) {
+	key, rest, ok := strings.Cut(strings.TrimSpace(s), ":")
+	key = strings.Trim(key, `"'`)
+	if !ok || (key != "image" && key != "imagePullPolicy") {
+		return manifestKeyValue{}, false
+	}
+	return manifestKeyValue{key: key, value: manifestValue(rest)}, true
 }
 
 // manifestValue returns a YAML scalar's value: surrounding whitespace removed,
