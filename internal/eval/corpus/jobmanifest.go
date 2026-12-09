@@ -20,11 +20,14 @@ func isContainerListKey(key string) bool {
 
 // CheckJobManifest refuses a Kubernetes manifest whose container images are not
 // registry digests or whose imagePullPolicy cannot pull. It decodes each YAML
-// document, so spacing, quoting, separator tabs and flow style read the same,
-// and returns the first problem in file order with the 1-based line of the
-// value at fault. A digest image with no imagePullPolicy is accepted: the
-// Kubernetes default is IfNotPresent. A manifest with no container at all names
-// nothing to check and is refused.
+// document, so the spacing, quoting and flow style the YAML parser accepts read
+// the same, and returns the first problem in file order with the 1-based line
+// of the value at fault. A YAML anchor, alias or merge key is refused outright:
+// each can supply a container, a container list or a field from elsewhere in
+// the file, and a corpus manifest is written by hand and never needs one. A
+// digest image with no imagePullPolicy is accepted: the Kubernetes default is
+// IfNotPresent. A manifest with no container at all names nothing to check and
+// is refused.
 func CheckJobManifest(manifest []byte) error {
 	dec := yaml.NewDecoder(bytes.NewReader(manifest))
 	sawContainer := false
@@ -37,6 +40,9 @@ func CheckJobManifest(manifest []byte) error {
 		if err != nil {
 			return fmt.Errorf("corpus: manifest is not valid YAML: %w", err)
 		}
+		if err := refuseIndirection(&doc); err != nil {
+			return err
+		}
 		found, err := checkManifestNode(&doc, make(map[*yaml.Node]bool))
 		sawContainer = sawContainer || found
 		if err != nil {
@@ -45,6 +51,26 @@ func CheckJobManifest(manifest []byte) error {
 	}
 	if !sawContainer {
 		return errors.New("corpus: manifest has no container image line")
+	}
+	return nil
+}
+
+// refuseIndirection refuses the first anchor, alias or merge key in n, in file
+// order, naming its line: the container walk below reads only what is written
+// in place.
+func refuseIndirection(n *yaml.Node) error {
+	switch {
+	case n.Kind == yaml.AliasNode:
+		return fmt.Errorf("corpus: manifest line %d: YAML alias *%s: a job manifest may not use anchors, aliases or merge keys", n.Line, n.Value)
+	case n.Anchor != "":
+		return fmt.Errorf("corpus: manifest line %d: YAML anchor &%s: a job manifest may not use anchors, aliases or merge keys", n.Line, n.Anchor)
+	case n.Kind == yaml.ScalarNode && n.Tag == "!!merge":
+		return fmt.Errorf("corpus: manifest line %d: YAML merge key: a job manifest may not use anchors, aliases or merge keys", n.Line)
+	}
+	for _, c := range n.Content {
+		if err := refuseIndirection(c); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -47,6 +47,10 @@ func TestCheckJobManifest(t *testing.T) {
 			"        - name: first\n          image: "+digest+"\n",
 			"        - name: second\n          image: "+tag+"\n"), "line 9:"},
 		{"container with no image", jobManifest(containersHead, "        - name: app\n"), "line 6:"},
+		{"container list given as an alias", "kind: Job\nx: &list\n  - image: " + tag + "\nspec:\n  containers: *list\n", "line 2: YAML anchor &list"},
+		{"container item given as an alias", "kind: Job\nx: &item\n  image: " + tag + "\nspec:\n  containers:\n    - *item\n", "line 2: YAML anchor &item"},
+		{"merge key supplies the pull policy", "kind: Job\nspec:\n  containers:\n    - <<: {imagePullPolicy: Never}\n      image: " + digest + "\n", "line 4: YAML merge key"},
+		{"alias to an anchor defined in an earlier document", "kind: Job\nspec:\n  containers:\n    - image: " + digest + "\n---\nkind: Job\nspec:\n  containers:\n    - image: *img\n", "not valid YAML"},
 		{"manifest with no container", "kind: Job\nmetadata:\n  name: review\n", "has no container image line"},
 		{"not valid YAML", "kind: Job\nspec: [\n", "not valid YAML"},
 	}
