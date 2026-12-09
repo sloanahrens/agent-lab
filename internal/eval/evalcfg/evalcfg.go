@@ -60,6 +60,7 @@ type Config struct {
 	VerifyCmd        []string    `json:"verify_cmd"`
 	Seeded           int         `json:"seeded"`
 	MaxPerOp         int         `json:"max_per_op"`
+	Spare            int         `json:"spare"`
 	Unmodified       int         `json:"unmodified"`
 	MinGoAdded       int         `json:"min_go_added"`
 	MinLandedAt      string      `json:"min_landed_at"`
@@ -93,8 +94,8 @@ func unit(x float64) bool { return x >= 0 && x <= 1 } // false for NaN
 // missing, duplicated, unsafe as file names, without a model or without a
 // command; a baseline that is empty or names no configured arm; a bar that is
 // out of range or whose recommend margins exceed its stay gaps; non-positive
-// sizes, timeouts or parallelism; a max_per_op outside [0, seeded]; and a
-// min_landed_at that is neither empty nor RFC 3339.
+// sizes, timeouts or parallelism; a max_per_op outside [0, seeded]; a negative
+// spare; and a min_landed_at that is neither empty nor RFC 3339.
 func (c Config) Validate() error {
 	if len(c.Arms) == 0 {
 		return fmt.Errorf("arms must not be empty")
@@ -172,6 +173,9 @@ func (c Config) Validate() error {
 	}
 	if c.MaxPerOp > c.Seeded {
 		return fmt.Errorf("max_per_op %d exceeds seeded %d", c.MaxPerOp, c.Seeded)
+	}
+	if c.Spare < 0 {
+		return fmt.Errorf("spare must be >= 0, got %d", c.Spare)
 	}
 	if c.MinLandedAt != "" {
 		if _, err := time.Parse(time.RFC3339, c.MinLandedAt); err != nil {

@@ -395,6 +395,21 @@ func TestCorpusPassesMaxPerOpToBuild(t *testing.T) {
 	}
 }
 
+func TestSpareReachesBuild(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	// seeded 2 with spare 2 selects 4 landings; every verify fails, so Build
+	// reports how many it selected: without the config's spare it selects 3.
+	h.write(h.cfg, strings.Replace(evalConfigJSON, `"seed": 7`, `"seed": 7, "spare": 2`, 1))
+	h.verifyExit = 1
+	if code := h.eval(h.corpusArgs("--yes")...); code != 2 {
+		t.Fatalf("exit %d, want 2; stderr %s", code, h.stderr.String())
+	}
+	if got := h.stderr.String(); !strings.Contains(got, "using all 4 selected landings") {
+		t.Fatalf("stderr %q lacks the 4-landing selection the config's spare asks for", got)
+	}
+}
+
 func TestCorpusSuccessSavesManifestAndRemovesProgress(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
