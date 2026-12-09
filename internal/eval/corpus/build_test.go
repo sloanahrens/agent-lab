@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -450,6 +451,126 @@ func TestBuildProgressResume(t *testing.T) {
 			}
 		})
 	}
+}
+
+const quotaTestSrc = `package x
+import "testing"
+func TestA(t *testing.T) {
+	if f(1, 2) { t.Fatal("a") }
+	if f(2, 3) { t.Fatal("b") }
+	if f(3, 4) { t.Fatal("c") }
+	if f(4, 5) { t.Fatal("d") }
+}`
+
+// newCapLab is newLab plus a changed test file: every landing adds quotaTestSrc
+// at pkg/x_test.go, so its mutants are mostly drop-assert keeps beside labSrc's
+// non-test operators. testFor overrides the test source for a landed sha.
+func newCapLab(testFor map[string]string) *labFake {
+	l := newLab(nil)
+	inner := l.Fake.Handler
+	l.Fake.Handler = func(c execx.Call) (execx.Output, error) {
+		if c.Name != "git" || len(c.Args) < 4 || (c.Args[2] != "show" && (c.Args[2] != "worktree" || c.Args[3] != "add")) {
+			return inner(c)
+		}
+		if c.Args[2] == "show" {
+			landed, path, _ := strings.Cut(c.Args[3], ":")
+			if path == labFile {
+				return inner(c)
+			}
+			if ts, ok := testFor[landed]; ok {
+				return execx.Output{Stdout: []byte(ts)}, nil
+			}
+			return execx.Output{Stdout: []byte(quotaTestSrc)}, nil
+		}
+		out, err := inner(c)
+		if err != nil {
+			return out, err
+		}
+		ts := quotaTestSrc
+		if f, ok := testFor[c.Args[len(c.Args)-1]]; ok {
+			ts = f
+		}
+		return out, os.WriteFile(filepath.Join(c.Args[len(c.Args)-2], "pkg/x_test.go"), []byte(ts), 0o644)
+	}
+	return l
+}
+
+func TestBuildMaxPerOp(t *testing.T) {
+	t.Parallel()
+	t.Run("caps per operation", func(t *testing.T) {
+		t.Parallel()
+		o := buildOpts(t)
+		o.Seeded, o.Spare, o.MaxPerOp = 3, 1, 1
+		m, err := Build(context.Background(), newCapLab(nil).Fake, o, buildRows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ops := map[string]bool{m.Cases[0].Mutation.Op: true, m.Cases[1].Mutation.Op: true, m.Cases[2].Mutation.Op: true}
+		if len(ops) != 3 || m.Cases[2].Mutation.Op != string(mutate.DropAssert) {
+			t.Fatalf("operations %v, want one case per op and the drop-assert last", m.Cases[:3])
+		}
+	})
+	t.Run("reuse counts and capped landing skips", func(t *testing.T) {
+		t.Parallel()
+		o := buildOpts(t)
+		o.Seeded, o.MaxPerOp, o.Progress = 3, 1, filepath.Join(t.TempDir(), "p")
+		sel, _ := selectFor(t, newLab(nil), o, buildRows())
+		add := func(i int, op mutate.Op, orig, new string) {
+			l := sel[i]
+			c := &Case{ID: l.Row.Bead + "-seeded", Rig: o.Rig, Bead: l.Row.Bead, Base: l.Base, Landed: l.Row.LandedCommit, Kind: Seeded, Verified: true, Recorded: "approve",
+				Mutation: &MutationRef{Op: string(op), File: labFile, Line: 4, Offset: 41, Orig: orig, New: new, Seed: o.Seed}}
+			if err := AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, LandedCommit: l.Row.LandedCommit, Bead: l.Row.Bead, Case: c}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		add(0, mutate.InvertCond, "==", "!=")
+		add(1, mutate.OffByOne, "3", "4")
+		l := newCapLab(map[string]string{sel[2].Row.LandedCommit: "package x\n"})
+		var logs []string
+		o.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+		m, err := Build(context.Background(), l.Fake, o, buildRows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Cases[0].Bead != sel[0].Row.Bead || m.Cases[1].Bead != sel[1].Row.Bead || m.Cases[2].Bead != sel[3].Row.Bead {
+			t.Fatalf("seeded cases %+v", m.Cases[:3])
+		}
+		if l.verifies[sel[0].Row.Bead+"-base"]+l.verifies[sel[1].Row.Bead+"-base"] != 0 || l.verifies[sel[2].Row.Bead+"-base"] != 1 || l.verifies[sel[2].Row.Bead+"-seeded"] != 0 {
+			t.Fatalf("verifies %v: reused landings untouched, the capped one base-checked only", l.verifies)
+		}
+		if !strings.Contains(strings.Join(logs, "\n"), "skipping "+sel[2].Row.Bead) {
+			t.Fatalf("skip not logged: %q", logs)
+		}
+		decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := decided[sel[2].Row.LandedCommit]; ok || len(decided) != 3 {
+			t.Fatalf("progress %v: the capped landing must record nothing", decided)
+		}
+	})
+	t.Run("zero unchanged and negative rejected", func(t *testing.T) {
+		t.Parallel()
+		o := buildOpts(t)
+		m, err := Build(context.Background(), newLab(nil).Fake, o, buildRows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, c := range m.Cases[:2] {
+			w, _ := mutate.Choose(labCands(t), o.Seed+int64(i))
+			if c.Mutation.Op != string(w.Op) || c.Mutation.Offset != w.Offset {
+				t.Fatalf("case %d %+v, want the unfiltered pick %+v", i, *c.Mutation, w)
+			}
+		}
+		l := newLab(nil)
+		o.MaxPerOp = -1
+		if _, err := Build(context.Background(), l.Fake, o, buildRows()); err == nil || !strings.Contains(err.Error(), "MaxPerOp") {
+			t.Fatalf("err %v, want one naming MaxPerOp", err)
+		}
+		if n := len(l.Fake.Calls()); n != 0 {
+			t.Fatalf("%d exec calls before the option error", n)
+		}
+	})
 }
 
 func TestBuildProgressFileErrorAborts(t *testing.T) {
