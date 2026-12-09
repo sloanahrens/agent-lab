@@ -78,15 +78,10 @@ func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) 
 		return Manifest{}, err
 	}
 	m := Manifest{Version: ManifestVersion, Seed: o.Seed, Repo: o.Rig, LedgerSHA256: o.LedgerSHA256}
+	kept := keptFor(decided, seeded)
 	for i, l := range seeded {
 		if len(m.Cases) == o.Seeded {
 			break
-		}
-		kept := map[mutate.Op]int{}
-		for _, c := range m.Cases {
-			if c.Mutation != nil {
-				kept[mutate.Op(c.Mutation.Op)]++
-			}
 		}
 		c, ok, err := seedLanding(ctx, x, o, decided, kept, i, l, logf)
 		if err != nil {
@@ -96,6 +91,9 @@ func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) 
 			continue
 		}
 		m.Cases = append(m.Cases, c)
+		if _, reused := decided[l.Row.LandedCommit]; !reused && c.Mutation != nil {
+			kept[mutate.Op(c.Mutation.Op)]++
+		}
 	}
 	if len(m.Cases) < o.Seeded {
 		return Manifest{}, fmt.Errorf("corpus: build: only %d of %d seeded cases verified after using all %d selected landings",
@@ -177,13 +175,23 @@ func record(o BuildOptions, l Landing, c *Case, reason string) error {
 	return AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, MinLandedAt: o.MinLandedAt, LandedCommit: l.Row.LandedCommit, Bead: l.Row.Bead, Case: c, Reason: reason})
 }
 
-// seedLanding verifies l's base, then tries its mutation candidates until one
-// passes; ok is false and the drop logged if the base or every mutant failed.
-// kept counts the seeded cases already built per operation; MaxPerOp above 0
-// narrows the candidates to what QuotaFilter allows there, and a landing left
-// with none is skipped without recording a decision, since a cap is not a
-// verification result. A decision in decided is reused; a new one is recorded
-// unless an error aborts.
+// keptFor counts per operation the kept cases the progress file holds for the
+// selected seeded landings, wherever they sit, so a new landing is held back.
+func keptFor(decided map[string]ProgressEntry, seeded []Landing) map[mutate.Op]int {
+	kept := map[mutate.Op]int{}
+	for _, l := range seeded {
+		if p, ok := decided[l.Row.LandedCommit]; ok && p.Case != nil && p.Reason == "" && p.Case.Mutation != nil {
+			kept[mutate.Op(p.Case.Mutation.Op)]++
+		}
+	}
+	return kept
+}
+
+// seedLanding verifies l's base, then tries candidates until one passes; ok is
+// false and the drop logged if the base or every mutant failed. kept counts the
+// cases the run holds per operation, reused ones included. MaxPerOp above 0
+// narrows the candidates to what QuotaFilter allows, and a non-empty list it
+// empties is skipped without a record; a decision is reused or recorded.
 func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, decided map[string]ProgressEntry, kept map[mutate.Op]int, i int, l Landing, logf func(string, ...any)) (Case, bool, error) {
 	if prev, ok := decided[l.Row.LandedCommit]; ok {
 		switch {
@@ -207,12 +215,16 @@ func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, decided map[
 	if err != nil {
 		return Case{}, false, err
 	}
-	if remaining, err = QuotaFilter(remaining, kept, o.MaxPerOp); err != nil {
-		return Case{}, false, err
-	}
-	if len(remaining) == 0 && o.MaxPerOp > 0 {
-		logf("skipping %s: no mutation candidate is left under MaxPerOp %d", l.Row.Bead, o.MaxPerOp)
-		return Case{}, false, nil
+	// A landing with no candidate at all falls through to the drop below; only a
+	// non-empty list the cap empties is skipped, so a later cap can retry it.
+	if len(remaining) > 0 {
+		if remaining, err = QuotaFilter(remaining, kept, o.MaxPerOp); err != nil {
+			return Case{}, false, err
+		}
+		if len(remaining) == 0 {
+			logf("skipping %s: no mutation candidate is left under MaxPerOp %d", l.Row.Bead, o.MaxPerOp)
+			return Case{}, false, nil
+		}
 	}
 	seed := o.Seed + int64(i)
 	for try := 0; try < o.MaxTries; try++ {

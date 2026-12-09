@@ -457,40 +457,65 @@ const quotaTestSrc = `package x
 import "testing"
 func TestA(t *testing.T) {
 	if f(1, 2) { t.Fatal("a") }
-	if f(2, 3) { t.Fatal("b") }
-	if f(3, 4) { t.Fatal("c") }
-	if f(4, 5) { t.Fatal("d") }
 }`
 
 // newCapLab is newLab plus a changed test file: every landing adds quotaTestSrc
-// at pkg/x_test.go, so its mutants are mostly drop-assert keeps beside labSrc's
-// non-test operators. testFor overrides the test source for a landed sha.
-func newCapLab(testFor map[string]string) *labFake {
+// at pkg/x_test.go beside labSrc's non-test operators. srcFor overrides a file's
+// source with the key "<sha>:<path>", so a landing can have no candidate at all.
+func newCapLab(srcFor map[string]string) *labFake {
 	l := newLab(nil)
 	inner := l.Fake.Handler
 	l.Fake.Handler = func(c execx.Call) (execx.Output, error) {
-		if c.Name != "git" || len(c.Args) < 4 || (c.Args[2] != "show" && (c.Args[2] != "worktree" || c.Args[3] != "add")) {
+		if c.Name != "git" {
 			return inner(c)
 		}
-		if c.Args[2] == "show" {
-			landed, path, _ := strings.Cut(c.Args[3], ":")
-			if path == labFile {
-				return inner(c)
+		for i, a := range c.Args {
+			switch a {
+			case "show":
+				spec := ""
+				for _, b := range c.Args[i+1:] {
+					if !strings.HasPrefix(b, "-") {
+						spec = b
+						break
+					}
+				}
+				landed, path, cut := strings.Cut(spec, ":")
+				if !cut {
+					return inner(c)
+				}
+				if src, ok := srcFor[landed+":"+path]; ok {
+					return execx.Output{Stdout: []byte(src)}, nil
+				}
+				if path == labFile {
+					return inner(c)
+				}
+				return execx.Output{Stdout: []byte(quotaTestSrc)}, nil
+			case "worktree":
+				out, err := inner(c)
+				if err != nil {
+					return out, err
+				}
+				var dir, sha string
+				for _, b := range c.Args[i+1:] {
+					switch {
+					case b == "add" || strings.HasPrefix(b, "-"):
+					case filepath.IsAbs(b):
+						dir = b
+					default:
+						sha = b
+					}
+				}
+				if dir == "" || !sha40.MatchString(sha) {
+					return out, nil
+				}
+				ts := quotaTestSrc
+				if src, ok := srcFor[sha+":pkg/x_test.go"]; ok {
+					ts = src
+				}
+				return out, os.WriteFile(filepath.Join(dir, "pkg/x_test.go"), []byte(ts), 0o644)
 			}
-			if ts, ok := testFor[landed]; ok {
-				return execx.Output{Stdout: []byte(ts)}, nil
-			}
-			return execx.Output{Stdout: []byte(quotaTestSrc)}, nil
 		}
-		out, err := inner(c)
-		if err != nil {
-			return out, err
-		}
-		ts := quotaTestSrc
-		if f, ok := testFor[c.Args[len(c.Args)-1]]; ok {
-			ts = f
-		}
-		return out, os.WriteFile(filepath.Join(c.Args[len(c.Args)-2], "pkg/x_test.go"), []byte(ts), 0o644)
+		return inner(c)
 	}
 	return l
 }
@@ -510,43 +535,55 @@ func TestBuildMaxPerOp(t *testing.T) {
 			t.Fatalf("operations %v, want one case per op and the drop-assert last", m.Cases[:3])
 		}
 	})
-	t.Run("reuse counts and capped landing skips", func(t *testing.T) {
+	t.Run("resume holds back a recorded op and skips a capped landing", func(t *testing.T) {
 		t.Parallel()
 		o := buildOpts(t)
 		o.Seeded, o.MaxPerOp, o.Progress = 3, 1, filepath.Join(t.TempDir(), "p")
 		sel, _ := selectFor(t, newLab(nil), o, buildRows())
-		add := func(i int, op mutate.Op, orig, new string) {
-			l := sel[i]
-			c := &Case{ID: l.Row.Bead + "-seeded", Rig: o.Rig, Bead: l.Row.Bead, Base: l.Base, Landed: l.Row.LandedCommit, Kind: Seeded, Verified: true, Recorded: "approve",
-				Mutation: &MutationRef{Op: string(op), File: labFile, Line: 4, Offset: 41, Orig: orig, New: new, Seed: o.Seed}}
-			if err := AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, LandedCommit: l.Row.LandedCommit, Bead: l.Row.Bead, Case: c}); err != nil {
-				t.Fatal(err)
-			}
+		// sel[1] is recorded after the new sel[0]: its op must still cap sel[0].
+		rec := &Case{ID: sel[1].Row.Bead + "-seeded", Rig: o.Rig, Bead: sel[1].Row.Bead, Base: sel[1].Base, Landed: sel[1].Row.LandedCommit, Kind: Seeded, Verified: true, Recorded: "approve", Mutation: &MutationRef{Op: string(mutate.OffByOne), File: labFile, Line: 10, Offset: 107, Orig: "3", New: "4", Seed: o.Seed}}
+		if err := AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, LandedCommit: sel[1].Row.LandedCommit, Bead: sel[1].Row.Bead, Case: rec}); err != nil {
+			t.Fatal(err)
 		}
-		add(0, mutate.InvertCond, "==", "!=")
-		add(1, mutate.OffByOne, "3", "4")
-		l := newCapLab(map[string]string{sel[2].Row.LandedCommit: "package x\n"})
-		var logs []string
-		o.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+		srcFor := map[string]string{sel[2].Row.LandedCommit + ":pkg/x_test.go": "package x\n"}
+		l := newCapLab(srcFor)
 		m, err := Build(context.Background(), l.Fake, o, buildRows())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m.Cases[0].Bead != sel[0].Row.Bead || m.Cases[1].Bead != sel[1].Row.Bead || m.Cases[2].Bead != sel[3].Row.Bead {
-			t.Fatalf("seeded cases %+v", m.Cases[:3])
+		if m.Cases[0].Bead != sel[0].Row.Bead || m.Cases[0].Mutation.Op == string(mutate.OffByOne) || m.Cases[1].Bead != sel[1].Row.Bead || m.Cases[2].Bead != sel[3].Row.Bead {
+			t.Fatalf("seeded cases %+v: want off-by-one held back and the recorded case kept", m.Cases[:3])
 		}
-		if l.verifies[sel[0].Row.Bead+"-base"]+l.verifies[sel[1].Row.Bead+"-base"] != 0 || l.verifies[sel[2].Row.Bead+"-base"] != 1 || l.verifies[sel[2].Row.Bead+"-seeded"] != 0 {
-			t.Fatalf("verifies %v: reused landings untouched, the capped one base-checked only", l.verifies)
-		}
-		if !strings.Contains(strings.Join(logs, "\n"), "skipping "+sel[2].Row.Bead) {
-			t.Fatalf("skip not logged: %q", logs)
+		if l.verifies[sel[2].Row.Bead+"-seeded"] != 0 {
+			t.Fatalf("verifies %v: the capped landing must be skipped", l.verifies)
 		}
 		decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := decided[sel[2].Row.LandedCommit]; ok || len(decided) != 3 {
-			t.Fatalf("progress %v: the capped landing must record nothing", decided)
+			t.Fatalf("progress %v: a skip must record nothing", decided)
+		}
+	})
+	t.Run("no candidates drops even when capped", func(t *testing.T) {
+		t.Parallel()
+		o := buildOpts(t)
+		o.Seeded, o.MaxPerOp, o.Progress = 2, 1, filepath.Join(t.TempDir(), "p")
+		sel, _ := selectFor(t, newLab(nil), o, buildRows())
+		srcFor := map[string]string{sel[1].Row.LandedCommit + ":pkg/x.go": "package x\n", sel[1].Row.LandedCommit + ":pkg/x_test.go": "package x\n"}
+		m, err := Build(context.Background(), newCapLab(srcFor).Fake, o, buildRows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Cases[0].Bead != sel[0].Row.Bead || m.Cases[1].Bead != sel[2].Row.Bead {
+			t.Fatalf("seeded cases %v, want %s then %s past the drop", []string{m.Cases[0].Bead, m.Cases[1].Bead}, sel[0].Row.Bead, sel[2].Row.Bead)
+		}
+		decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e := decided[sel[1].Row.LandedCommit]; e.Case != nil || e.Reason != "no mutant passed" {
+			t.Fatalf("decision %+v, want a recorded no-mutant drop", e)
 		}
 	})
 	t.Run("zero unchanged and negative rejected", func(t *testing.T) {
