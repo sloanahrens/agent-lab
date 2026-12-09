@@ -213,7 +213,7 @@ func evalCorpus(args []string, d evalDeps) error {
 	progress := *out + ".progress.jsonl"
 	m, err := corpus.Build(ctx, d.X, corpus.BuildOptions{
 		Repo: *repo, Rig: "gastown", Scratch: sd, LedgerSHA256: sum, MinLandedAt: *since, VerifyExec: d.VerifyX, Progress: progress,
-		Seed: *seed, Seeded: cfg.Seeded, Unmodified: cfg.Unmodified, MinGoAdded: cfg.MinGoAdded,
+		Seed: *seed, Seeded: cfg.Seeded, Unmodified: cfg.Unmodified, MinGoAdded: cfg.MinGoAdded, MaxPerOp: cfg.MaxPerOp,
 		Verify: corpus.VerifyOptions{Cmd: cfg.VerifyCmd, Timeout: cfg.VerifyTimeout(), Home: home, GoCache: gocache, GoModCache: gomod},
 		Log:    func(format string, a ...any) { fmt.Fprintf(d.Stderr, "corpus: "+format+"\n", a...) },
 	}, rows)

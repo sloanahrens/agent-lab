@@ -87,9 +87,16 @@ func TestValidateFailures(t *testing.T) {
 		"seeded 0":          func(c *Config) { c.Seeded = 0 },
 		"unmodified 0":      func(c *Config) { c.Unmodified = 0 },
 		"min_go_added 0":    func(c *Config) { c.MinGoAdded = 0 },
+		"max_per_op neg":    func(c *Config) { c.MaxPerOp = -1 },
+		"max_per_op over":   func(c *Config) { c.MaxPerOp = c.Seeded + 1 },
+	}
+	names := map[string]string{
+		"max_per_op neg":  "max_per_op",
+		"max_per_op over": "max_per_op",
 	}
 	for name, mut := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			c := loadShipped(t)
 			// Detach slices so a mutation cannot leak between cases.
 			c.Arms = append([]ArmConfig(nil), c.Arms...)
@@ -97,10 +104,37 @@ func TestValidateFailures(t *testing.T) {
 				c.Arms[i].Backend = append([]string(nil), c.Arms[i].Backend...)
 			}
 			mut(&c)
-			if err := c.Validate(); err == nil {
+			err := c.Validate()
+			if err == nil {
 				t.Fatal("expected a validation error")
 			}
+			if want := names[name]; want != "" && !strings.Contains(err.Error(), want) {
+				t.Fatalf("error %q does not name %q", err, want)
+			}
 		})
+	}
+}
+
+func TestMaxPerOpLoads(t *testing.T) {
+	t.Parallel()
+	if got := loadShipped(t).MaxPerOp; got != 0 {
+		t.Fatalf("shipped MaxPerOp = %d, want 0 (off)", got)
+	}
+	b, err := os.ReadFile(shipped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capped := strings.Replace(string(b), `"seed"`, `"max_per_op": 1, "seed"`, 1)
+	p := filepath.Join(t.TempDir(), "eval.json")
+	if err := os.WriteFile(p, []byte(capped), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.MaxPerOp != 1 {
+		t.Fatalf("MaxPerOp = %d, want 1", c.MaxPerOp)
 	}
 }
 

@@ -300,6 +300,28 @@ func TestCorpusPassesVerifyXToBuild(t *testing.T) {
 	}
 }
 
+func TestCorpusPassesMaxPerOpToBuild(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	// Every landing shows a file with one mutation operation (inverting the
+	// only if condition), so max_per_op 1 admits only one seeded case and
+	// Build reports that it fell short: the cap reached Build.
+	const oneOp = "package x\n\nfunc f(a, b int) bool {\n\tif a == b {\n\t\treturn true\n\t}\n\treturn false\n}\n"
+	h.write(h.cfg, strings.Replace(evalConfigJSON, `"seed": 7`, `"seed": 7, "max_per_op": 1`, 1))
+	h.fake.Handler = func(c execx.Call) (execx.Output, error) {
+		if c.Name == "git" && len(c.Args) > 2 && c.Args[2] == "show" {
+			return execx.Output{Stdout: []byte(oneOp)}, nil
+		}
+		return h.handle(c)
+	}
+	if code := h.eval(h.corpusArgs("--yes")...); code != 2 {
+		t.Fatalf("exit %d, want 2; stderr %s", code, h.stderr.String())
+	}
+	if got := h.stderr.String(); !strings.Contains(got, "only 1 of 2 seeded") {
+		t.Fatalf("stderr %q lacks the only-N-of-M seeded error", got)
+	}
+}
+
 func TestCorpusSuccessSavesManifestAndRemovesProgress(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

@@ -59,6 +59,7 @@ type Config struct {
 	VerifyTimeoutSec int         `json:"verify_timeout_sec"`
 	VerifyCmd        []string    `json:"verify_cmd"`
 	Seeded           int         `json:"seeded"`
+	MaxPerOp         int         `json:"max_per_op"`
 	Unmodified       int         `json:"unmodified"`
 	MinGoAdded       int         `json:"min_go_added"`
 	MinLandedAt      string      `json:"min_landed_at"`
@@ -92,8 +93,8 @@ func unit(x float64) bool { return x >= 0 && x <= 1 } // false for NaN
 // missing, duplicated, unsafe as file names, without a model or without a
 // command; a baseline that is empty or names no configured arm; a bar that is
 // out of range or whose recommend margins exceed its stay gaps; non-positive
-// sizes, timeouts or parallelism; and a min_landed_at that is neither empty nor
-// RFC 3339.
+// sizes, timeouts or parallelism; a max_per_op outside [0, seeded]; and a
+// min_landed_at that is neither empty nor RFC 3339.
 func (c Config) Validate() error {
 	if len(c.Arms) == 0 {
 		return fmt.Errorf("arms must not be empty")
@@ -165,6 +166,12 @@ func (c Config) Validate() error {
 	}
 	if c.Seeded < 1 || c.Unmodified < 1 || c.MinGoAdded < 1 {
 		return fmt.Errorf("seeded, unmodified and min_go_added must be >= 1")
+	}
+	if c.MaxPerOp < 0 {
+		return fmt.Errorf("max_per_op must be >= 0, got %d", c.MaxPerOp)
+	}
+	if c.MaxPerOp > c.Seeded {
+		return fmt.Errorf("max_per_op %d exceeds seeded %d", c.MaxPerOp, c.Seeded)
 	}
 	if c.MinLandedAt != "" {
 		if _, err := time.Parse(time.RFC3339, c.MinLandedAt); err != nil {
