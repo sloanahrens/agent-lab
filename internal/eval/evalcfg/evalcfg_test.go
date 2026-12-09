@@ -138,6 +138,39 @@ func TestMaxPerOpLoads(t *testing.T) {
 	}
 }
 
+func TestSpareLoads(t *testing.T) {
+	t.Parallel()
+	if got := loadShipped(t).Spare; got != 0 {
+		t.Fatalf("shipped Spare = %d, want 0 (Build's default)", got)
+	}
+	b, err := os.ReadFile(shipped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withSpare := strings.Replace(string(b), `"seed"`, `"spare": 300, "seed"`, 1)
+	p := filepath.Join(t.TempDir(), "eval.json")
+	if err := os.WriteFile(p, []byte(withSpare), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Spare != 300 {
+		t.Fatalf("Spare = %d, want 300", c.Spare)
+	}
+}
+
+func TestSpareValidates(t *testing.T) {
+	t.Parallel()
+	c := loadShipped(t)
+	c.Spare = -1
+	err := c.Validate()
+	if err == nil || !strings.Contains(err.Error(), "spare must be >= 0, got -1") {
+		t.Fatalf("err = %v, want one naming spare must be >= 0, got -1", err)
+	}
+}
+
 func TestValidateAcceptsBoundaries(t *testing.T) {
 	c := loadShipped(t)
 	c.ToleranceLines = 0

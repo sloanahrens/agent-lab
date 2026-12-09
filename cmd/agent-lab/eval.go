@@ -188,7 +188,10 @@ func evalCorpus(args []string, d evalDeps) error {
 	if _, _, err := corpus.ParseCutoff(*since); err != nil {
 		return err
 	}
-	spare := cfg.Seeded / 2
+	spare := cfg.Spare // 0 means Build's default, Seeded/2.
+	if spare == 0 {
+		spare = cfg.Seeded / 2
+	}
 	if !*yes {
 		fmt.Fprintf(d.Stdout, "corpus: would select %d seeded and %d unmodified cases from %s (ledger %s, seed %d, landed since %s).\n",
 			cfg.Seeded, cfg.Unmodified, *repo, *ledger, *seed, sinceText(*since))
@@ -227,7 +230,7 @@ func evalCorpus(args []string, d evalDeps) error {
 	progress := *out + ".progress.jsonl"
 	m, err := corpus.Build(ctx, d.X, corpus.BuildOptions{
 		Repo: *repo, Rig: "gastown", Scratch: sd, LedgerSHA256: sum, MinLandedAt: *since, VerifyExec: d.VerifyX, Progress: progress,
-		Seed: *seed, Seeded: cfg.Seeded, Unmodified: cfg.Unmodified, MinGoAdded: cfg.MinGoAdded, MaxPerOp: cfg.MaxPerOp,
+		Seed: *seed, Seeded: cfg.Seeded, Unmodified: cfg.Unmodified, MinGoAdded: cfg.MinGoAdded, MaxPerOp: cfg.MaxPerOp, Spare: cfg.Spare,
 		Verify: corpus.VerifyOptions{Cmd: cfg.VerifyCmd, Timeout: cfg.VerifyTimeout(), Home: home, GoCache: gocache, GoModCache: gomod},
 		Log:    func(format string, a ...any) { fmt.Fprintf(d.Stderr, "corpus: "+format+"\n", a...) },
 	}, rows)
