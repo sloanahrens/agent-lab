@@ -16,7 +16,8 @@ import (
 // Seeded/2); MaxTries is how many mutation candidates are tried per landing
 // (0 means 5); MaxPerOp, when above 0, is the most seeded cases one mutation
 // operation may contribute (0 means no cap; a negative value is an error).
-// MinLandedAt is an RFC 3339 cutoff: rows landed before it, and rows whose
+// SkipOps names untried mutation operations (nil means none). MinLandedAt is an
+// RFC 3339 cutoff: rows landed before it, and rows whose
 // landed_at does not parse, are dropped before selection (empty means no
 // cutoff). Progress names a JSON-lines file of decisions Build reuses and appends.
 type BuildOptions struct {
@@ -27,6 +28,7 @@ type BuildOptions struct {
 	Spare                            int
 	MaxTries                         int
 	MaxPerOp                         int
+	SkipOps                          []mutate.Op
 	Verify                           VerifyOptions
 	VerifyExec                       execx.Exec // runs the Verify command; nil means the Exec passed to Build
 	Log                              func(format string, args ...any)
@@ -197,7 +199,9 @@ func keptFor(decided map[string]ProgressEntry, seeded []Landing) map[mutate.Op]i
 // cases the run holds per operation, reused ones included. MaxPerOp above 0
 // narrows the candidates to what QuotaFilter allows before the base run, and a
 // non-empty list it empties is skipped without a record and with no base check,
-// incrementing cappedSkips; a decision is reused or recorded.
+// incrementing cappedSkips. o.SkipOps is removed on both paths; above 0 a
+// non-empty list it empties is skipped with no base check, not a capped skip.
+// A decision is reused or recorded.
 func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, decided map[string]ProgressEntry, kept map[mutate.Op]int, i int, l Landing, cappedSkips *int, logf func(string, ...any)) (Case, bool, error) {
 	if prev, ok := decided[l.Row.LandedCommit]; ok {
 		switch {
@@ -217,8 +221,15 @@ func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, decided map[
 			return Case{}, false, err
 		}
 		// A landing with no candidate at all falls through to the base run and the
-		// drop below; only a non-empty list the cap empties is skipped, so a later
-		// cap can retry it.
+		// drop below; only a non-empty list the cap or skip_ops empties is
+		// skipped, so a later cap can retry it.
+		hadCandidates := len(remaining) > 0
+		remaining = SkipOps(remaining, o.SkipOps)
+		if hadCandidates && len(remaining) == 0 {
+			// This skip is skip_ops's, not the quota's: cappedSkips is left alone.
+			logf("skipping %s: every mutant is on skip_ops, no base check run", l.Row.Bead)
+			return Case{}, false, nil
+		}
 		if len(remaining) > 0 {
 			if remaining, err = QuotaFilter(remaining, kept, o.MaxPerOp); err != nil {
 				return Case{}, false, err
@@ -242,6 +253,7 @@ func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, decided map[
 		if remaining, err = candidatesFor(ctx, x, o, l); err != nil {
 			return Case{}, false, err
 		}
+		remaining = SkipOps(remaining, o.SkipOps)
 	}
 	seed := o.Seed + int64(i)
 	for try := 0; try < o.MaxTries; try++ {

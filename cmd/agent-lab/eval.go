@@ -19,6 +19,7 @@ import (
 	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
 	"github.com/sloanahrens/agent-lab/internal/eval/evalcfg"
 	"github.com/sloanahrens/agent-lab/internal/eval/execx"
+	"github.com/sloanahrens/agent-lab/internal/eval/mutate"
 	"github.com/sloanahrens/agent-lab/internal/eval/omrun"
 	"github.com/sloanahrens/agent-lab/internal/eval/results"
 	"github.com/sloanahrens/agent-lab/internal/eval/runner"
@@ -228,9 +229,13 @@ func evalCorpus(args []string, d evalDeps) error {
 	defer os.RemoveAll(home)
 
 	progress := *out + ".progress.jsonl"
+	skipOps := make([]mutate.Op, len(cfg.SkipOps))
+	for i, name := range cfg.SkipOps {
+		skipOps[i] = mutate.Op(name)
+	}
 	m, err := corpus.Build(ctx, d.X, corpus.BuildOptions{
 		Repo: *repo, Rig: "gastown", Scratch: sd, LedgerSHA256: sum, MinLandedAt: *since, VerifyExec: d.VerifyX, Progress: progress,
-		Seed: *seed, Seeded: cfg.Seeded, Unmodified: cfg.Unmodified, MinGoAdded: cfg.MinGoAdded, MaxPerOp: cfg.MaxPerOp, Spare: cfg.Spare,
+		Seed: *seed, Seeded: cfg.Seeded, Unmodified: cfg.Unmodified, MinGoAdded: cfg.MinGoAdded, MaxPerOp: cfg.MaxPerOp, SkipOps: skipOps, Spare: cfg.Spare,
 		Verify: corpus.VerifyOptions{Cmd: cfg.VerifyCmd, Timeout: cfg.VerifyTimeout(), Home: home, GoCache: gocache, GoModCache: gomod},
 		Log:    func(format string, a ...any) { fmt.Fprintf(d.Stderr, "corpus: "+format+"\n", a...) },
 	}, rows)
