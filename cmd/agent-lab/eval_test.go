@@ -395,6 +395,25 @@ func TestCorpusPassesMaxPerOpToBuild(t *testing.T) {
 	}
 }
 
+func TestCorpusSkipOpsReachBuild(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	const oneOp = "package x\n\nfunc f(a, b int) bool {\n\tif a == b {\n\t\treturn true\n\t}\n\treturn false\n}\n"
+	h.write(h.cfg, strings.Replace(evalConfigJSON, `"seed": 7`, `"seed": 7, "skip_ops": ["invert-cond"]`, 1))
+	h.fake.Handler = func(c execx.Call) (execx.Output, error) {
+		if c.Name == "git" && len(c.Args) > 2 && c.Args[2] == "show" {
+			return execx.Output{Stdout: []byte(oneOp)}, nil
+		}
+		return h.handle(c)
+	}
+	if code := h.eval(h.corpusArgs("--yes")...); code != 2 {
+		t.Fatalf("exit %d, want 2; stderr %s", code, h.stderr.String())
+	}
+	if got := h.stderr.String(); !strings.Contains(got, "only 0 of 2 seeded") {
+		t.Fatalf("stderr %q lacks the skip_ops drop count", got)
+	}
+}
+
 func TestSpareReachesBuild(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

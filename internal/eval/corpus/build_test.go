@@ -712,6 +712,75 @@ func TestBuildMaxPerOp(t *testing.T) {
 	})
 }
 
+const invertOnlySrc = "package x\n\nfunc f(a, b int) bool {\n\tif a == b {\n\t\treturn true\n\t}\n\treturn false\n}\n"
+
+// TestBuildSkipOpsOnTheQuotaPath checks that with MaxPerOp above 0 a landing
+// whose every candidate is skipped runs no base check and records nothing,
+// while a landing with an off-by-one candidate tries only that.
+func TestBuildSkipOpsOnTheQuotaPath(t *testing.T) {
+	t.Parallel()
+	o := buildOpts(t)
+	o.Seeded, o.Spare, o.MaxPerOp = 2, 1, 2
+	o.SkipOps = []mutate.Op{mutate.InvertCond}
+	o.Progress = filepath.Join(t.TempDir(), "p")
+	sel, _ := selectFor(t, newLab(nil), o, buildRows())
+	only := sel[1].Row
+	l := newCapLab(map[string]string{only.LandedCommit + ":pkg/x.go": invertOnlySrc, only.LandedCommit + ":pkg/x_test.go": "package x\n"})
+	var logs []string
+	o.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+	m, err := Build(context.Background(), l.Fake, o, buildRows())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.verifies[only.Bead+"-base"] != 0 || l.verifies[only.Bead+"-seeded"] != 0 {
+		t.Fatalf("verifies %v: the skip_ops landing must run no base or mutant check", l.verifies)
+	}
+	if !slices.Contains(logs, "skipping "+only.Bead+": every mutant is on skip_ops, no base check run") || logCount(logs, "capped skips: 0") != 1 {
+		t.Fatalf("logs %q: want the skip_ops skip line, and capped skips: 0 once", logs)
+	}
+	if m.Cases[0].Mutation == nil || m.Cases[0].Mutation.Op != string(mutate.OffByOne) ||
+		m.Cases[1].Mutation == nil || m.Cases[1].Mutation.Op != string(mutate.OffByOne) {
+		t.Fatalf("cases %+v: want only off-by-one left after skip_ops", m.Cases[:o.Seeded])
+	}
+	decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := decided[only.LandedCommit]; ok {
+		t.Fatalf("progress %v: a skip_ops skip must record nothing", decided)
+	}
+}
+
+// TestBuildSkipOpsWithoutAQuota checks that with MaxPerOp 0 the skipped
+// operations are never tried, and an emptied landing runs its base check then
+// ends in the no-mutant drop.
+func TestBuildSkipOpsWithoutAQuota(t *testing.T) {
+	t.Parallel()
+	o := buildOpts(t)
+	o.Seeded, o.Spare = 2, 1
+	o.SkipOps = []mutate.Op{mutate.InvertCond}
+	sel, _ := selectFor(t, newLab(nil), o, buildRows())
+	clear := sel[0].Row
+	l := newCapLab(map[string]string{clear.LandedCommit + ":pkg/x.go": invertOnlySrc, clear.LandedCommit + ":pkg/x_test.go": "package x\n"})
+	var logs []string
+	o.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+	m, err := Build(context.Background(), l.Fake, o, buildRows())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.verifies[clear.Bead+"-base"] != 1 || l.verifies[clear.Bead+"-seeded"] != 0 {
+		t.Fatalf("verifies %v: the emptied landing runs its base check then no mutant", l.verifies)
+	}
+	if !slices.Contains(logs, "dropping "+clear.Bead+": no mutant passed verification") {
+		t.Fatalf("logs %q: want the no-mutant drop", logs)
+	}
+	for _, c := range m.Cases[:o.Seeded] {
+		if c.Mutation.Op == string(mutate.InvertCond) {
+			t.Fatalf("case %+v: a skipped operation was tried", c)
+		}
+	}
+}
+
 func TestBuildProgressFileErrorAborts(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
