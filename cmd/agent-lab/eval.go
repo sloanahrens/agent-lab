@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	evalUsage = "usage: agent-lab eval om-review corpus|run|report [flags]"
+	evalUsage = "usage: agent-lab eval om-review corpus|run|report|jobcheck [flags]"
 
 	defaultManifest = "eval/corpus/om-review/manifest.json"
 	defaultResults  = "eval/results/om-review"
@@ -36,8 +36,9 @@ const (
 // run no real process and touch no real environment.
 type evalDeps struct {
 	X              execx.Exec
-	VerifyX        execx.Exec         // runs the corpus verify command; nil means X
-	Remove         func(string) error // removes the corpus progress file; nil means os.Remove
+	VerifyX        execx.Exec                   // runs the corpus verify command; nil means X
+	Remove         func(string) error           // removes the corpus progress file; nil means os.Remove
+	ReadFile       func(string) ([]byte, error) // reads a manifest; nil means os.ReadFile
 	Now            func() time.Time
 	Stdout, Stderr io.Writer
 	Getenv         func(string) string
@@ -61,6 +62,8 @@ func runEval(args []string, d evalDeps) int {
 		err = evalRun(args[2:], d)
 	case "report":
 		err = evalReport(args[2:], d)
+	case "jobcheck":
+		err = evalJobCheck(args[2:], d)
 	default:
 		fmt.Fprintln(d.Stderr, evalUsage)
 		return 2
@@ -74,6 +77,8 @@ func runEval(args []string, d evalDeps) int {
 		return 2
 	case errors.Is(err, errFlags):
 		return 2
+	case errors.Is(err, errJobCheck):
+		return 2
 	}
 	fmt.Fprintln(d.Stderr, "agent-lab:", err)
 	return 2
@@ -84,6 +89,8 @@ var (
 	errRefused = errors.New("refused without --yes")
 	// errFlags means the flag package already reported the problem.
 	errFlags = errors.New("bad flags")
+	// errJobCheck means jobcheck already printed a failure for at least one file.
+	errJobCheck = errors.New("jobcheck failed")
 )
 
 func (d evalDeps) env(key string) string {
@@ -91,6 +98,13 @@ func (d evalDeps) env(key string) string {
 		return ""
 	}
 	return d.Getenv(key)
+}
+
+func (d evalDeps) readFile(path string) ([]byte, error) {
+	if d.ReadFile == nil {
+		return os.ReadFile(path)
+	}
+	return d.ReadFile(path)
 }
 
 func (d evalDeps) flags(name string) *flag.FlagSet {
@@ -499,6 +513,36 @@ func armNames(arms []omrun.Arm) string {
 		n[i] = a.Name
 	}
 	return strings.Join(n, ", ")
+}
+
+// evalJobCheck runs CheckJobManifest over each named manifest. It prints one
+// line per file to Stdout in argument order and keeps going after a failure, so
+// every problem shows in one pass. A file it cannot read is reported with its
+// path. It returns errJobCheck when any file failed or could not be read.
+func evalJobCheck(args []string, d evalDeps) error {
+	if len(args) == 0 {
+		fmt.Fprintln(d.Stderr, evalUsage)
+		return errJobCheck
+	}
+	bad := false
+	for _, path := range args {
+		b, err := d.readFile(path)
+		if err != nil {
+			fmt.Fprintf(d.Stdout, "%s: cannot read: %v\n", path, err)
+			bad = true
+			continue
+		}
+		if err := corpus.CheckJobManifest(b); err != nil {
+			fmt.Fprintf(d.Stdout, "%s: %v\n", path, err)
+			bad = true
+			continue
+		}
+		fmt.Fprintf(d.Stdout, "ok %s\n", path)
+	}
+	if bad {
+		return errJobCheck
+	}
+	return nil
 }
 
 func evalReport(args []string, d evalDeps) error {

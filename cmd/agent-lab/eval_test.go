@@ -225,6 +225,79 @@ func TestEvalUsageErrors(t *testing.T) {
 	if n := len(h.fake.Calls()); n != 0 {
 		t.Fatalf("usage errors ran %d commands", n)
 	}
+	if code := h.eval("om-review", "jobcheck"); code != 2 || !strings.Contains(h.stderr.String(), evalUsage) || !strings.Contains(evalUsage, "jobcheck") {
+		t.Fatalf("jobcheck usage: exit %d stderr %q", code, h.stderr.String())
+	}
+}
+
+// jobCheckGood is a manifest CheckJobManifest accepts: the image is a digest
+// and sits on line 6. jobCheckBad makes the same image a tag.
+const (
+	jobCheckDigest = "registry.example.com/team/app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	jobCheckHead   = "kind: Job\nspec:\n  template:\n    spec:\n      containers:\n        - image: "
+	jobCheckGood   = jobCheckHead + jobCheckDigest + "\n"
+	jobCheckBad    = jobCheckHead + "registry.example.com/team/app:latest\n"
+)
+
+func TestEvalJobCheck(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	good := filepath.Join(h.dir, "good.yaml")
+	good2 := filepath.Join(h.dir, "good2.yaml")
+	bad := filepath.Join(h.dir, "bad.yaml")
+	missing := filepath.Join(h.dir, "missing.yaml")
+	h.write(good, jobCheckGood)
+	h.write(good2, jobCheckGood)
+	h.write(bad, jobCheckBad)
+
+	rows := []struct {
+		name   string
+		args   []string
+		want   int
+		stdout []string
+		stderr string
+	}{
+		{
+			name: "passing then refusing in argument order", args: []string{"om-review", "jobcheck", good, bad}, want: 2,
+			stdout: []string{"ok " + good, bad + ": corpus: manifest line 6:"},
+		},
+		{
+			name: "all passing exits zero", args: []string{"om-review", "jobcheck", good, good2}, want: 0,
+			stdout: []string{"ok " + good, "ok " + good2},
+		},
+		{
+			name: "no file prints usage", args: []string{"om-review", "jobcheck"}, want: 2,
+			stderr: evalUsage,
+		},
+		{
+			name: "unreadable file is named and the rest are checked", args: []string{"om-review", "jobcheck", missing, good}, want: 2,
+			stdout: []string{missing + ": cannot read:", "ok " + good},
+		},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			if code := h.eval(r.args...); code != r.want {
+				t.Fatalf("exit %d, want %d; stdout %q stderr %q", code, r.want, h.stdout.String(), h.stderr.String())
+			}
+			if r.stderr != "" && !strings.Contains(h.stderr.String(), r.stderr) {
+				t.Fatalf("stderr %q lacks %q", h.stderr.String(), r.stderr)
+			}
+			pos := -1
+			for _, want := range r.stdout {
+				i := strings.Index(h.stdout.String(), want)
+				if i < 0 {
+					t.Fatalf("stdout %q lacks %q", h.stdout.String(), want)
+				}
+				if i <= pos {
+					t.Fatalf("stdout %q has %q out of order", h.stdout.String(), want)
+				}
+				pos = i
+			}
+		})
+	}
+	if n := len(h.fake.Calls()); n != 0 {
+		t.Fatalf("jobcheck ran %d commands", n)
+	}
 }
 
 func TestEvalRepoFromEnv(t *testing.T) {
