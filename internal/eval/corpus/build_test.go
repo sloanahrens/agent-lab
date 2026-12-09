@@ -23,6 +23,27 @@ func buildRows() []LedgerRow {
 	}
 }
 
+// logCount is how many lines of logs equal want.
+func logCount(logs []string, want string) int {
+	n := 0
+	for _, s := range logs {
+		if s == want {
+			n++
+		}
+	}
+	return n
+}
+
+// capRows is buildRows with eight rows, each in its own landing month so Select
+// returns them in bead order.
+func capRows() []LedgerRow {
+	rows := make([]LedgerRow, 8)
+	for i := range rows {
+		rows[i] = row(fmt.Sprintf("b%d", i+1), '1'+byte(i), fmt.Sprintf("2026-%02d", i+1))
+	}
+	return rows
+}
+
 func buildOpts(t *testing.T) BuildOptions {
 	return BuildOptions{
 		Repo: "/repo", Rig: "demo", Scratch: t.TempDir(), LedgerSHA256: strings.Repeat("a", 64),
@@ -527,6 +548,8 @@ func TestBuildMaxPerOp(t *testing.T) {
 		t.Parallel()
 		o := buildOpts(t)
 		o.Seeded, o.Spare, o.MaxPerOp = 3, 1, 1
+		var logs []string
+		o.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
 		m, err := Build(context.Background(), newCapLab(nil).Fake, o, buildRows())
 		if err != nil {
 			t.Fatal(err)
@@ -534,6 +557,54 @@ func TestBuildMaxPerOp(t *testing.T) {
 		ops := map[string]bool{m.Cases[0].Mutation.Op: true, m.Cases[1].Mutation.Op: true, m.Cases[2].Mutation.Op: true}
 		if len(ops) != 3 || m.Cases[2].Mutation.Op != string(mutate.DropAssert) {
 			t.Fatalf("operations %v, want one case per op and the drop-assert last", m.Cases[:3])
+		}
+		if n := logCount(logs, "capped skips: 0"); n != 1 {
+			t.Fatalf("logs %q: want capped skips: 0 once", logs)
+		}
+	})
+	t.Run("counts two capped skips once", func(t *testing.T) {
+		t.Parallel()
+		o := buildOpts(t)
+		o.Seeded, o.Spare, o.MaxPerOp, o.Progress = 3, 3, 1, filepath.Join(t.TempDir(), "p")
+		sel, _ := selectFor(t, newLab(nil), o, capRows())
+		rec := &Case{ID: sel[4].Row.Bead + "-seeded", Rig: o.Rig, Bead: sel[4].Row.Bead, Base: sel[4].Base, Landed: sel[4].Row.LandedCommit, Kind: Seeded, Verified: true, Recorded: "approve", Mutation: &MutationRef{Op: string(mutate.OffByOne), File: labFile, Line: 10, Offset: 107, Orig: "3", New: "4", Seed: o.Seed}}
+		if err := AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, LandedCommit: sel[4].Row.LandedCommit, Bead: sel[4].Row.Bead, Case: rec}); err != nil {
+			t.Fatal(err)
+		}
+		var logs []string
+		o.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+		m, err := Build(context.Background(), newCapLab(nil).Fake, o, capRows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Cases[0].Bead != sel[0].Row.Bead || m.Cases[1].Bead != sel[1].Row.Bead || m.Cases[2].Bead != sel[4].Row.Bead {
+			t.Fatalf("seeded cases %+v: want %s and %s then the reused %s past the two skipped landings", m.Cases[:3], sel[0].Row.Bead, sel[1].Row.Bead, sel[4].Row.Bead)
+		}
+		if n := logCount(logs, "capped skips: 2"); n != 1 {
+			t.Fatalf("logs %q: want capped skips: 2 once", logs)
+		}
+	})
+	t.Run("drop, reuse and kept case are not capped skips", func(t *testing.T) {
+		t.Parallel()
+		o := buildOpts(t)
+		o.Seeded, o.Spare, o.MaxPerOp, o.Progress = 2, 1, 1, filepath.Join(t.TempDir(), "p")
+		sel, _ := selectFor(t, newLab(nil), o, buildRows())
+		rec := &Case{ID: sel[2].Row.Bead + "-seeded", Rig: o.Rig, Bead: sel[2].Row.Bead, Base: sel[2].Base, Landed: sel[2].Row.LandedCommit, Kind: Seeded, Verified: true, Recorded: "approve", Mutation: &MutationRef{Op: string(mutate.OffByOne), File: labFile, Line: 10, Offset: 107, Orig: "3", New: "4", Seed: o.Seed}}
+		if err := AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, LandedCommit: sel[2].Row.LandedCommit, Bead: sel[2].Row.Bead, Case: rec}); err != nil {
+			t.Fatal(err)
+		}
+		srcFor := map[string]string{sel[1].Row.LandedCommit + ":pkg/x.go": "package x\n", sel[1].Row.LandedCommit + ":pkg/x_test.go": "package x\n"}
+		var logs []string
+		o.Log = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+		m, err := Build(context.Background(), newCapLab(srcFor).Fake, o, buildRows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Cases[0].Bead != sel[0].Row.Bead || m.Cases[1].Bead != sel[2].Row.Bead {
+			t.Fatalf("seeded cases %+v: want the kept case then the reused decision", m.Cases[:2])
+		}
+		if n := logCount(logs, "capped skips: 0"); n != 1 {
+			t.Fatalf("logs %q: want capped skips: 0 once", logs)
 		}
 	})
 	t.Run("resume holds back a recorded op and skips a capped landing", func(t *testing.T) {
@@ -626,7 +697,7 @@ func TestBuildMaxPerOp(t *testing.T) {
 			}
 		}
 		for _, s := range logs {
-			if strings.Contains(s, "skipping") {
+			if strings.Contains(s, "skipping") || strings.Contains(s, "capped skips") {
 				t.Fatalf("log %q: nothing is skipped with MaxPerOp 0", s)
 			}
 		}

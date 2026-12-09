@@ -34,6 +34,7 @@ type BuildOptions struct {
 
 // Build selects landings from rows and returns the manifest: Seeded cases whose
 // mutant passed verification, then Unmodified cases; only o.Progress is written.
+// With MaxPerOp above 0 it logs one capped-skips count after the seeded loop.
 func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) (Manifest, error) {
 	switch {
 	case o.Repo == "" || o.Rig == "" || o.Scratch == "":
@@ -79,11 +80,12 @@ func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) 
 	}
 	m := Manifest{Version: ManifestVersion, Seed: o.Seed, Repo: o.Rig, LedgerSHA256: o.LedgerSHA256}
 	kept := keptFor(decided, seeded)
+	cappedSkips := 0
 	for i, l := range seeded {
 		if len(m.Cases) == o.Seeded {
 			break
 		}
-		c, ok, err := seedLanding(ctx, x, o, decided, kept, i, l, logf)
+		c, ok, err := seedLanding(ctx, x, o, decided, kept, i, l, &cappedSkips, logf)
 		if err != nil {
 			return Manifest{}, err
 		}
@@ -94,6 +96,9 @@ func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) 
 		if _, reused := decided[l.Row.LandedCommit]; !reused && c.Mutation != nil {
 			kept[mutate.Op(c.Mutation.Op)]++
 		}
+	}
+	if o.MaxPerOp > 0 {
+		logf("capped skips: %d", cappedSkips)
 	}
 	if len(m.Cases) < o.Seeded {
 		return Manifest{}, fmt.Errorf("corpus: build: only %d of %d seeded cases verified after using all %d selected landings",
@@ -191,9 +196,9 @@ func keptFor(decided map[string]ProgressEntry, seeded []Landing) map[mutate.Op]i
 // false and the drop logged if the base or every mutant failed. kept counts the
 // cases the run holds per operation, reused ones included. MaxPerOp above 0
 // narrows the candidates to what QuotaFilter allows before the base run, and a
-// non-empty list it empties is skipped without a record and with no base check;
-// a decision is reused or recorded.
-func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, decided map[string]ProgressEntry, kept map[mutate.Op]int, i int, l Landing, logf func(string, ...any)) (Case, bool, error) {
+// non-empty list it empties is skipped without a record and with no base check,
+// incrementing cappedSkips; a decision is reused or recorded.
+func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, decided map[string]ProgressEntry, kept map[mutate.Op]int, i int, l Landing, cappedSkips *int, logf func(string, ...any)) (Case, bool, error) {
 	if prev, ok := decided[l.Row.LandedCommit]; ok {
 		switch {
 		case prev.Case != nil && prev.Reason == "":
@@ -220,6 +225,7 @@ func seedLanding(ctx context.Context, x execx.Exec, o BuildOptions, decided map[
 			}
 			if len(remaining) == 0 {
 				logf("skipping %s: capped by MaxPerOp %d, no base check run", l.Row.Bead, o.MaxPerOp)
+				*cappedSkips++
 				return Case{}, false, nil
 			}
 		}
