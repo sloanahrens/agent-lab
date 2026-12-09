@@ -9,9 +9,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/sloanahrens/agent-lab/internal/eval/mutate"
 	"github.com/sloanahrens/agent-lab/internal/eval/omrun"
 	"github.com/sloanahrens/agent-lab/internal/eval/results"
 	"github.com/sloanahrens/agent-lab/internal/eval/score"
@@ -61,6 +63,7 @@ type Config struct {
 	Seeded           int         `json:"seeded"`
 	MaxPerOp         int         `json:"max_per_op"`
 	Spare            int         `json:"spare"`
+	SkipOps          []string    `json:"skip_ops"`
 	Unmodified       int         `json:"unmodified"`
 	MinGoAdded       int         `json:"min_go_added"`
 	MinLandedAt      string      `json:"min_landed_at"`
@@ -177,10 +180,32 @@ func (c Config) Validate() error {
 	if c.Spare < 0 {
 		return fmt.Errorf("spare must be >= 0, got %d", c.Spare)
 	}
+	if err := c.validateSkipOps(); err != nil {
+		return err
+	}
 	if c.MinLandedAt != "" {
 		if _, err := time.Parse(time.RFC3339, c.MinLandedAt); err != nil {
 			return fmt.Errorf("min_landed_at must be empty or an RFC 3339 time, got %q: %v", c.MinLandedAt, err)
 		}
+	}
+	return nil
+}
+
+// mutationOps are the operation names skip_ops may list; validateSkipOps
+// refuses an unknown or duplicate op and a list naming all four.
+var mutationOps = []mutate.Op{mutate.InvertCond, mutate.DropErrCheck, mutate.OffByOne, mutate.DropAssert}
+
+func (c Config) validateSkipOps() error {
+	for i, name := range c.SkipOps {
+		if !slices.Contains(mutationOps, mutate.Op(name)) {
+			return fmt.Errorf("skip_ops[%d]: %s is not a mutation operation", i, name)
+		}
+		if slices.Contains(c.SkipOps[:i], name) {
+			return fmt.Errorf("skip_ops[%d]: %s is listed twice", i, name)
+		}
+	}
+	if len(c.SkipOps) == len(mutationOps) { // no duplicates survive the loop
+		return fmt.Errorf("skip_ops names every operation, so no mutant could be tried")
 	}
 	return nil
 }
