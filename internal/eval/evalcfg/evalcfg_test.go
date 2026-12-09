@@ -171,6 +171,51 @@ func TestSpareValidates(t *testing.T) {
 	}
 }
 
+func TestSkipOpsConfigLoads(t *testing.T) {
+	t.Parallel()
+	if got := loadShipped(t).SkipOps; len(got) != 0 {
+		t.Fatalf("shipped SkipOps = %v, want empty", got)
+	}
+	b, err := os.ReadFile(shipped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "eval.json")
+	withOps := []byte(strings.Replace(string(b), `"seed"`, `"skip_ops": ["invert-cond"], "seed"`, 1))
+	if err := os.WriteFile(p, withOps, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c.SkipOps, []string{"invert-cond"}) {
+		t.Fatalf("SkipOps = %v, want [invert-cond]", c.SkipOps)
+	}
+}
+
+func TestSkipOpsConfigRefuses(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		ops  []string
+		want string
+	}{
+		{[]string{"drop-args"}, "skip_ops[0]: drop-args is not a mutation operation"},
+		{[]string{"invert-cond", "invert-cond"}, "skip_ops[1]: invert-cond is listed twice"},
+		{[]string{"invert-cond", "drop-err-check", "off-by-one", "drop-assert"}, "skip_ops names every operation, so no mutant could be tried"},
+	}
+	for _, tc := range cases {
+		t.Run(strings.Join(tc.ops, " "), func(t *testing.T) {
+			t.Parallel()
+			c := loadShipped(t)
+			c.SkipOps = tc.ops
+			if err := c.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want one containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestValidateAcceptsBoundaries(t *testing.T) {
 	c := loadShipped(t)
 	c.ToleranceLines = 0
