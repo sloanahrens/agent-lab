@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -450,6 +451,163 @@ func TestBuildProgressResume(t *testing.T) {
 			}
 		})
 	}
+}
+
+const quotaTestSrc = `package x
+import "testing"
+func TestA(t *testing.T) {
+	if f(1, 2) { t.Fatal("a") }
+}`
+
+// newCapLab is newLab plus a changed test file: every landing adds quotaTestSrc
+// at pkg/x_test.go beside labSrc's non-test operators. srcFor overrides a file's
+// source with the key "<sha>:<path>", so a landing can have no candidate at all.
+func newCapLab(srcFor map[string]string) *labFake {
+	l := newLab(nil)
+	inner := l.Fake.Handler
+	l.Fake.Handler = func(c execx.Call) (execx.Output, error) {
+		if c.Name != "git" {
+			return inner(c)
+		}
+		for i, a := range c.Args {
+			switch a {
+			case "show":
+				spec := ""
+				for _, b := range c.Args[i+1:] {
+					if !strings.HasPrefix(b, "-") {
+						spec = b
+						break
+					}
+				}
+				landed, path, cut := strings.Cut(spec, ":")
+				if !cut {
+					return inner(c)
+				}
+				if src, ok := srcFor[landed+":"+path]; ok {
+					return execx.Output{Stdout: []byte(src)}, nil
+				}
+				if path == labFile {
+					return inner(c)
+				}
+				return execx.Output{Stdout: []byte(quotaTestSrc)}, nil
+			case "worktree":
+				out, err := inner(c)
+				if err != nil {
+					return out, err
+				}
+				var dir, sha string
+				for _, b := range c.Args[i+1:] {
+					switch {
+					case b == "add" || strings.HasPrefix(b, "-"):
+					case filepath.IsAbs(b):
+						dir = b
+					default:
+						sha = b
+					}
+				}
+				if dir == "" || !sha40.MatchString(sha) {
+					return out, nil
+				}
+				ts := quotaTestSrc
+				if src, ok := srcFor[sha+":pkg/x_test.go"]; ok {
+					ts = src
+				}
+				return out, os.WriteFile(filepath.Join(dir, "pkg/x_test.go"), []byte(ts), 0o644)
+			}
+		}
+		return inner(c)
+	}
+	return l
+}
+
+func TestBuildMaxPerOp(t *testing.T) {
+	t.Parallel()
+	t.Run("caps per operation", func(t *testing.T) {
+		t.Parallel()
+		o := buildOpts(t)
+		o.Seeded, o.Spare, o.MaxPerOp = 3, 1, 1
+		m, err := Build(context.Background(), newCapLab(nil).Fake, o, buildRows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ops := map[string]bool{m.Cases[0].Mutation.Op: true, m.Cases[1].Mutation.Op: true, m.Cases[2].Mutation.Op: true}
+		if len(ops) != 3 || m.Cases[2].Mutation.Op != string(mutate.DropAssert) {
+			t.Fatalf("operations %v, want one case per op and the drop-assert last", m.Cases[:3])
+		}
+	})
+	t.Run("resume holds back a recorded op and skips a capped landing", func(t *testing.T) {
+		t.Parallel()
+		o := buildOpts(t)
+		o.Seeded, o.MaxPerOp, o.Progress = 3, 1, filepath.Join(t.TempDir(), "p")
+		sel, _ := selectFor(t, newLab(nil), o, buildRows())
+		// sel[1] is recorded after the new sel[0]: its op must still cap sel[0].
+		rec := &Case{ID: sel[1].Row.Bead + "-seeded", Rig: o.Rig, Bead: sel[1].Row.Bead, Base: sel[1].Base, Landed: sel[1].Row.LandedCommit, Kind: Seeded, Verified: true, Recorded: "approve", Mutation: &MutationRef{Op: string(mutate.OffByOne), File: labFile, Line: 10, Offset: 107, Orig: "3", New: "4", Seed: o.Seed}}
+		if err := AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, LandedCommit: sel[1].Row.LandedCommit, Bead: sel[1].Row.Bead, Case: rec}); err != nil {
+			t.Fatal(err)
+		}
+		srcFor := map[string]string{sel[2].Row.LandedCommit + ":pkg/x_test.go": "package x\n"}
+		l := newCapLab(srcFor)
+		m, err := Build(context.Background(), l.Fake, o, buildRows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Cases[0].Bead != sel[0].Row.Bead || m.Cases[0].Mutation.Op == string(mutate.OffByOne) || m.Cases[1].Bead != sel[1].Row.Bead || m.Cases[2].Bead != sel[3].Row.Bead {
+			t.Fatalf("seeded cases %+v: want off-by-one held back and the recorded case kept", m.Cases[:3])
+		}
+		if l.verifies[sel[2].Row.Bead+"-seeded"] != 0 {
+			t.Fatalf("verifies %v: the capped landing must be skipped", l.verifies)
+		}
+		decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := decided[sel[2].Row.LandedCommit]; ok || len(decided) != 3 {
+			t.Fatalf("progress %v: a skip must record nothing", decided)
+		}
+	})
+	t.Run("no candidates drops even when capped", func(t *testing.T) {
+		t.Parallel()
+		o := buildOpts(t)
+		o.Seeded, o.MaxPerOp, o.Progress = 2, 1, filepath.Join(t.TempDir(), "p")
+		sel, _ := selectFor(t, newLab(nil), o, buildRows())
+		srcFor := map[string]string{sel[1].Row.LandedCommit + ":pkg/x.go": "package x\n", sel[1].Row.LandedCommit + ":pkg/x_test.go": "package x\n"}
+		m, err := Build(context.Background(), newCapLab(srcFor).Fake, o, buildRows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Cases[0].Bead != sel[0].Row.Bead || m.Cases[1].Bead != sel[2].Row.Bead {
+			t.Fatalf("seeded cases %v, want %s then %s past the drop", []string{m.Cases[0].Bead, m.Cases[1].Bead}, sel[0].Row.Bead, sel[2].Row.Bead)
+		}
+		decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e := decided[sel[1].Row.LandedCommit]; e.Case != nil || e.Reason != "no mutant passed" {
+			t.Fatalf("decision %+v, want a recorded no-mutant drop", e)
+		}
+	})
+	t.Run("zero unchanged and negative rejected", func(t *testing.T) {
+		t.Parallel()
+		o := buildOpts(t)
+		m, err := Build(context.Background(), newLab(nil).Fake, o, buildRows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, c := range m.Cases[:2] {
+			w, _ := mutate.Choose(labCands(t), o.Seed+int64(i))
+			if c.Mutation.Op != string(w.Op) || c.Mutation.Offset != w.Offset {
+				t.Fatalf("case %d %+v, want the unfiltered pick %+v", i, *c.Mutation, w)
+			}
+		}
+		l := newLab(nil)
+		o.MaxPerOp = -1
+		if _, err := Build(context.Background(), l.Fake, o, buildRows()); err == nil || !strings.Contains(err.Error(), "MaxPerOp") {
+			t.Fatalf("err %v, want one naming MaxPerOp", err)
+		}
+		if n := len(l.Fake.Calls()); n != 0 {
+			t.Fatalf("%d exec calls before the option error", n)
+		}
+	})
 }
 
 func TestBuildProgressFileErrorAborts(t *testing.T) {
