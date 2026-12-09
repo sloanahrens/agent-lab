@@ -1,90 +1,149 @@
 package corpus
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
-	"strings"
+	"io"
+
+	"go.yaml.in/yaml/v4"
 )
 
-// CheckJobManifest refuses a Kubernetes manifest whose container image lines
-// are not registry digests or whose imagePullPolicy cannot pull. It returns the
-// first problem in file order with its 1-based line number where a line is at
-// fault. A digest image with no imagePullPolicy is accepted: the Kubernetes
-// default is IfNotPresent.
+// isContainerListKey reports whether key names a sequence of containers.
+func isContainerListKey(key string) bool {
+	switch key {
+	case "containers", "initContainers", "ephemeralContainers":
+		return true
+	}
+	return false
+}
+
+// CheckJobManifest refuses a Kubernetes manifest whose container images are not
+// registry digests or whose imagePullPolicy cannot pull. It decodes each YAML
+// document, so spacing, quoting, separator tabs and flow style read the same,
+// and returns the first problem in file order with the 1-based line of the
+// value at fault. A digest image with no imagePullPolicy is accepted: the
+// Kubernetes default is IfNotPresent. A manifest with no container at all names
+// nothing to check and is refused.
 func CheckJobManifest(manifest []byte) error {
-	sawImage := false
-	for i, line := range strings.Split(string(manifest), "\n") {
-		for _, kv := range manifestKeys(line) {
-			switch kv.key {
-			case "image":
-				sawImage = true
-				if err := ValidateImageRef(kv.value); err != nil {
-					return fmt.Errorf("corpus: manifest line %d: %w", i+1, err)
-				}
-			case "imagePullPolicy":
-				if kv.value != "IfNotPresent" && kv.value != "Always" {
-					return fmt.Errorf("corpus: manifest line %d: imagePullPolicy %q: want IfNotPresent or Always", i+1, kv.value)
-				}
-			}
+	dec := yaml.NewDecoder(bytes.NewReader(manifest))
+	sawContainer := false
+	for {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("corpus: manifest is not valid YAML: %w", err)
+		}
+		found, err := checkManifestNode(&doc, make(map[*yaml.Node]bool))
+		sawContainer = sawContainer || found
+		if err != nil {
+			return err
 		}
 	}
-	if !sawImage {
-		return fmt.Errorf("corpus: manifest has no container image line")
+	if !sawContainer {
+		return errors.New("corpus: manifest has no container image line")
 	}
 	return nil
 }
 
-type manifestKeyValue struct{ key, value string }
-
-// manifestKeys returns the image and imagePullPolicy keys a line sets, in
-// order. Leading whitespace and sequence "-" markers are ignored, and a flow or
-// JSON mapping is read by its comma-separated entries, so "- image:", "-  image:",
-// {image: ...} and {"image": "..."} are all scanned. A line whose first non-space
-// text is # is a comment and sets nothing.
-func manifestKeys(line string) []manifestKeyValue {
-	body := strings.TrimLeft(line, "- \t")
-	if body == "" || body[0] == '#' {
-		return nil
+// checkManifestNode walks n in file order, checks every container it holds and
+// reports whether it saw one. seen stops a walk an alias would otherwise cycle.
+func checkManifestNode(n *yaml.Node, seen map[*yaml.Node]bool) (bool, error) {
+	if n == nil || seen[n] {
+		return false, nil
 	}
-	if kv, ok := keyValue(body); ok {
-		return []manifestKeyValue{kv}
+	seen[n] = true
+	switch n.Kind {
+	case yaml.AliasNode:
+		return checkManifestNode(n.Alias, seen)
+	case yaml.MappingNode:
+		return checkManifestMapping(n, seen)
+	case yaml.SequenceNode, yaml.DocumentNode:
+		return checkManifestChildren(n.Content, seen)
 	}
-	i := strings.IndexByte(body, '{')
-	if i < 0 {
-		return nil
-	}
-	entries := strings.NewReplacer("{", "", "}", "", "[", "", "]", "").Replace(body[i:])
-	var kvs []manifestKeyValue
-	for _, entry := range strings.Split(entries, ",") {
-		if kv, ok := keyValue(entry); ok {
-			kvs = append(kvs, kv)
-		}
-	}
-	return kvs
+	return false, nil
 }
 
-// keyValue reads s as one key and its value when the key is image or
-// imagePullPolicy. The key may be quoted, as JSON spells it.
-func keyValue(s string) (manifestKeyValue, bool) {
-	key, rest, ok := strings.Cut(strings.TrimSpace(s), ":")
-	key = strings.Trim(key, `"'`)
-	if !ok || (key != "image" && key != "imagePullPolicy") {
-		return manifestKeyValue{}, false
+func checkManifestChildren(nodes []*yaml.Node, seen map[*yaml.Node]bool) (bool, error) {
+	saw := false
+	for _, n := range nodes {
+		found, err := checkManifestNode(n, seen)
+		saw = saw || found
+		if err != nil {
+			return saw, err
+		}
 	}
-	return manifestKeyValue{key: key, value: manifestValue(rest)}, true
+	return saw, nil
 }
 
-// manifestValue returns a YAML scalar's value: surrounding whitespace removed,
-// one pair of matching quotes dropped, and a trailing comment after it ignored.
-func manifestValue(rest string) string {
-	v := strings.TrimSpace(rest)
-	if v != "" && (v[0] == '"' || v[0] == '\'') {
-		if end := strings.IndexByte(v[1:], v[0]); end >= 0 {
-			return v[1 : end+1]
+// checkManifestMapping checks a container list when it meets one and otherwise
+// walks both sides of each pair, so the first problem in file order wins.
+func checkManifestMapping(n *yaml.Node, seen map[*yaml.Node]bool) (bool, error) {
+	saw := false
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key, val := n.Content[i], n.Content[i+1]
+		if key.Kind == yaml.ScalarNode && isContainerListKey(key.Value) && val.Kind == yaml.SequenceNode {
+			for _, item := range val.Content {
+				if item.Kind != yaml.MappingNode {
+					continue
+				}
+				saw = true
+				if err := checkContainer(item); err != nil {
+					return saw, err
+				}
+				found, err := checkManifestNode(item, seen)
+				saw = saw || found
+				if err != nil {
+					return saw, err
+				}
+			}
+			continue
 		}
-		return v
+		for _, child := range []*yaml.Node{key, val} {
+			found, err := checkManifestNode(child, seen)
+			saw = saw || found
+			if err != nil {
+				return saw, err
+			}
+		}
 	}
-	if end := strings.IndexByte(v, '#'); end >= 0 {
-		v = strings.TrimSpace(v[:end])
+	return saw, nil
+}
+
+// checkContainer refuses a container whose image is not a digest, whose image
+// is not a scalar, or whose imagePullPolicy cannot pull.
+func checkContainer(c *yaml.Node) error {
+	hasImage := false
+	for i := 0; i+1 < len(c.Content); i += 2 {
+		key, val := c.Content[i], c.Content[i+1]
+		if key.Kind == yaml.ScalarNode && key.Value == "image" && val.Kind == yaml.ScalarNode {
+			hasImage = true
+		}
 	}
-	return v
+	if !hasImage {
+		return fmt.Errorf("corpus: manifest line %d: container has no image", c.Line)
+	}
+	for i := 0; i+1 < len(c.Content); i += 2 {
+		key, val := c.Content[i], c.Content[i+1]
+		if key.Kind != yaml.ScalarNode {
+			continue
+		}
+		switch key.Value {
+		case "image":
+			if val.Kind != yaml.ScalarNode {
+				continue
+			}
+			if err := ValidateImageRef(val.Value); err != nil {
+				return fmt.Errorf("corpus: manifest line %d: %w", val.Line, err)
+			}
+		case "imagePullPolicy":
+			if val.Kind != yaml.ScalarNode || (val.Value != "IfNotPresent" && val.Value != "Always") {
+				return fmt.Errorf("corpus: manifest line %d: imagePullPolicy %q: want IfNotPresent or Always", val.Line, val.Value)
+			}
+		}
+	}
+	return nil
 }
