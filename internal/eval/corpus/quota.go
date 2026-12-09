@@ -37,3 +37,24 @@ func QuotaFilter(c []mutate.Mutant, kept map[mutate.Op]int, maxPerOp int) ([]mut
 	}
 	return left, nil
 }
+
+// SkipOps returns the mutants whose operation is not in skip, in input order.
+// A nil or empty skip returns c unchanged, an unknown name removes nothing, and
+// an empty result means nothing is allowed, not an error; neither input changes.
+func SkipOps(c []mutate.Mutant, skip []mutate.Op) []mutate.Mutant {
+	if len(skip) == 0 {
+		return c
+	}
+	dropped := make(map[mutate.Op]struct{}, len(skip))
+	for _, op := range skip {
+		dropped[op] = struct{}{}
+	}
+	left := make([]mutate.Mutant, 0, len(c))
+	for _, m := range c {
+		if _, ok := dropped[m.Op]; ok {
+			continue
+		}
+		left = append(left, m)
+	}
+	return left
+}
