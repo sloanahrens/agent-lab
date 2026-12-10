@@ -13,9 +13,10 @@ type Bar struct {
 }
 
 // DefaultBar is the bar fixed before the eval ran: 10 and 5 points to
-// recommend, 20 and 10 points to stay.
+// recommend, 20 and 10 points to stay. It adds the 5% timeout ceiling of the
+// 12-10 ruling (al-0o7).
 func DefaultBar() Bar {
-	return Bar{RecallMargin: 0.10, FalseRejectMargin: 0.05, StayRecallGap: 0.20, StayFalseRejectGap: 0.10}
+	return Bar{RecallMargin: 0.10, FalseRejectMargin: 0.05, StayRecallGap: 0.20, StayFalseRejectGap: 0.10, MaxTimeoutRate: 0.05}
 }
 
 // Recommendation is the eval's outcome.

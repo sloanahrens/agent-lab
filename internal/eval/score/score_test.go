@@ -344,7 +344,7 @@ func arm(recallK, recallN, frK, frN int) ArmSummary {
 
 func TestDefaultBar(t *testing.T) {
 	b := DefaultBar()
-	if b.RecallMargin != 0.10 || b.FalseRejectMargin != 0.05 || b.StayRecallGap != 0.20 || b.StayFalseRejectGap != 0.10 {
+	if b.RecallMargin != 0.10 || b.FalseRejectMargin != 0.05 || b.StayRecallGap != 0.20 || b.StayFalseRejectGap != 0.10 || b.MaxTimeoutRate != 0.05 {
 		t.Fatalf("bar = %+v", b)
 	}
 }
