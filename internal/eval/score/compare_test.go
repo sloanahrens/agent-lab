@@ -15,12 +15,16 @@ func sumArm(arm string, recallK, frK, n int) ArmSummary {
 func TestMultiArmCompareRows(t *testing.T) {
 	bar := DefaultBar()
 	sonnet := sumArm("sonnet", 9, 1, 10)
+	// A second kind only the split arm also scores.
+	sonnet.RecallByOp["off-by-one"] = Wilson(5, 5)
 	flash := sumArm("flash", 8, 0, 10)
 	haiku := sumArm("haiku", 5, 3, 10)
+	split := ArmSummary{Arm: "split", FalseReject: Wilson(1, 10), RecallByOp: map[string]Rate{
+		"drop-assert": Wilson(9, 10), "off-by-one": Wilson(2, 5)}}
 	// The baseline sits in the middle: output skips it and keeps input order.
-	got, err := Compare([]ArmSummary{flash, sonnet, haiku}, "sonnet", bar)
-	if err != nil || len(got) != 2 {
-		t.Fatalf("Compare = %+v, %v; want 2 comparisons and no error", got, err)
+	got, err := Compare([]ArmSummary{flash, sonnet, haiku, split}, "sonnet", bar)
+	if err != nil || len(got) != 3 {
+		t.Fatalf("Compare = %+v, %v; want 3 comparisons and no error", got, err)
 	}
 	want := []struct {
 		arm           ArmSummary
@@ -29,6 +33,8 @@ func TestMultiArmCompareRows(t *testing.T) {
 	}{
 		{flash, Recommended, 0.1, -0.1},
 		{haiku, Stay, 0.4, 0.2},
+		// macro gap mean(0, 0.6) = 0.3, though the pooled gap is only 0.2.
+		{split, Stay, 0.3, 0},
 	}
 	for i, w := range want {
 		c := got[i]

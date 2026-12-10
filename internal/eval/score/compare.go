@@ -2,9 +2,10 @@ package score
 
 import "fmt"
 
-// Comparison is one arm judged against the baseline. RecallGap is the
-// baseline's strict recall minus the arm's; FalseRejectGap is the arm's
-// false-reject rate minus the baseline's. Positive means the arm is worse.
+// Comparison is one arm judged against the baseline. RecallGap is the macro
+// average of the baseline's strict recall minus the arm's, over the kinds both
+// scored; FalseRejectGap is the arm's false-reject rate minus the baseline's.
+// Positive means the arm is worse.
 type Comparison struct {
 	Arm                       string
 	Rec                       Recommendation
@@ -39,10 +40,11 @@ func Compare(sums []ArmSummary, baseline string, bar Bar) ([]Comparison, error) 
 		if s.Arm == baseline {
 			continue
 		}
+		recallGap, _ := macroRecallGap(*base, s)
 		out = append(out, Comparison{
 			Arm:            s.Arm,
 			Rec:            Decide(*base, s, bar),
-			RecallGap:      base.RecallStrict.P - s.RecallStrict.P,
+			RecallGap:      recallGap,
 			FalseRejectGap: s.FalseReject.P - base.FalseReject.P,
 		})
 	}
