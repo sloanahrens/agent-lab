@@ -52,6 +52,10 @@ func unmod(id, recorded string) corpus.Case {
 	return corpus.Case{ID: id, Kind: corpus.Unmodified, Recorded: recorded}
 }
 
+func chainHalf(id, recorded string) corpus.Case {
+	return corpus.Case{ID: id, Kind: corpus.Unmodified, Recorded: recorded, ChainHalf: true}
+}
+
 func ok(id, arm, verdict string, wall int64, fs ...results.Finding) results.Result {
 	return results.Result{CaseID: id, Arm: arm, Status: results.StatusOK, WallMS: wall,
 		Verdict: results.Verdict{Score: 0.5, Verdict: verdict, Findings: fs}}
@@ -184,6 +188,34 @@ func TestFalseRejectAndAgreement(t *testing.T) {
 	// agreement: u1 yes, u2 no, u3 yes
 	if a.Agreement.K != 2 || a.Agreement.N != 3 {
 		t.Fatalf("agreement = %+v", a.Agreement)
+	}
+}
+
+func TestChainHalvesScoredApart(t *testing.T) {
+	t.Parallel()
+	type want struct {
+		fr, cm, agree       Rate
+		halves, unmod, errs int
+	}
+	tests := []struct {
+		name  string
+		cases []corpus.Case
+		rs    []results.Result
+		want  want
+	}{
+		{"mixed", []corpus.Case{unmod("u1", "approve"), unmod("u2", "approve"), chainHalf("c1", "approve"), chainHalf("c2", "approve")}, []results.Result{ok("u1", "a", "approve", 1), ok("u2", "a", "request_changes", 1), ok("c1", "a", "approve", 1), ok("c2", "a", "request_changes", 1)}, want{Wilson(1, 2), Wilson(1, 2), Wilson(2, 4), 2, 4, 0}},
+		{"rejects only chain halves", []corpus.Case{unmod("u1", "approve"), chainHalf("c1", "approve")}, []results.Result{ok("u1", "a", "approve", 1), ok("c1", "a", "request_changes", 1)}, want{Wilson(0, 1), Wilson(1, 1), Wilson(1, 2), 1, 2, 0}},
+		{"chain half with an error result is in neither", []corpus.Case{chainHalf("c1", "approve"), unmod("u1", "approve")}, []results.Result{fail("c1", "a"), ok("u1", "a", "approve", 1)}, want{Wilson(0, 1), Wilson(0, 0), Wilson(1, 1), 0, 1, 1}},
+		{"no chain halves", []corpus.Case{unmod("u1", "approve"), unmod("u2", "approve")}, []results.Result{ok("u1", "a", "approve", 1), ok("u2", "a", "request_changes", 1)}, want{Wilson(1, 2), Wilson(0, 0), Wilson(1, 2), 0, 2, 0}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := one(t, tc.cases, tc.rs, 3)
+			if got := (want{a.FalseReject, a.ChainMiss, a.Agreement, a.ChainHalves, a.Unmodified, a.Errors}); got != tc.want {
+				t.Errorf("score = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 
