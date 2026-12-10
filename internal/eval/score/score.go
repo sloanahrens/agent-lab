@@ -16,11 +16,15 @@ import (
 
 // ArmSummary is one arm's scores. Seeded and Unmodified count ok results by
 // case kind; Errors counts error-status results and Missing counts cases with
-// no result for the arm. Neither enters a rate's denominator.
+// no result for the arm. Neither enters a verdict rate's denominator. Timeouts
+// counts the errors that ran out of time, and TimeoutRate is Timeouts over the
+// arm's seeded, unmodified and error results; Missing is not in it.
 type ArmSummary struct {
 	Arm                                               string
 	Seeded, Unmodified                                int
 	Errors, Missing                                   int
+	Timeouts                                          int
+	TimeoutRate                                       Rate
 	RecallStrict, RecallLoose, FalseReject, Agreement Rate
 	MedianWallMS                                      int64
 	// RecallByOp is each operation's strict recall over the arm's ok seeded
@@ -105,6 +109,9 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 		a.seen[r.CaseID] = true
 		if r.Status == results.StatusError {
 			a.sum.Errors++
+			if results.IsTimeout(r) {
+				a.sum.Timeouts++
+			}
 			continue
 		}
 		a.walls = append(a.walls, r.WallMS)
@@ -147,6 +154,7 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 		a := arms[n]
 		s := a.sum
 		s.Missing = len(cases) - len(a.seen)
+		s.TimeoutRate = Wilson(s.Timeouts, s.Seeded+s.Unmodified+s.Errors)
 		s.RecallStrict = Wilson(a.sk, a.sn)
 		s.RecallLoose = Wilson(a.ln, a.sn)
 		s.FalseReject = Wilson(a.fk, a.fn)
