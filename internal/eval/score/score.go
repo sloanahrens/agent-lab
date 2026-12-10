@@ -23,6 +23,9 @@ type ArmSummary struct {
 	Errors, Missing                                   int
 	RecallStrict, RecallLoose, FalseReject, Agreement Rate
 	MedianWallMS                                      int64
+	// RecallByOp is each operation's strict recall over the arm's ok seeded
+	// cases; nil when the arm has no ok seeded case.
+	RecallByOp map[string]Rate
 }
 
 // normPath puts a repo-relative path in canonical form for comparison.
@@ -73,11 +76,13 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 		}
 		byID[c.ID] = c
 	}
+	type opCount struct{ k, n int }
 	type acc struct {
 		sum                        ArmSummary
 		sk, sn, ln, fk, fn, ak, an int
 		walls                      []int64
 		seen                       map[string]bool
+		ops                        map[string]opCount
 	}
 	arms := map[string]*acc{}
 	for _, r := range rs {
@@ -90,7 +95,7 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 		}
 		a := arms[r.Arm]
 		if a == nil {
-			a = &acc{seen: map[string]bool{}}
+			a = &acc{seen: map[string]bool{}, ops: map[string]opCount{}}
 			a.sum.Arm = r.Arm
 			arms[r.Arm] = a
 		}
@@ -111,6 +116,12 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 			if s {
 				a.sk++
 			}
+			p := a.ops[c.Mutation.Op]
+			p.n++
+			if s {
+				p.k++
+			}
+			a.ops[c.Mutation.Op] = p
 			if l {
 				a.ln++
 			}
@@ -141,6 +152,12 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 		s.FalseReject = Wilson(a.fk, a.fn)
 		s.Agreement = Wilson(a.ak, a.an)
 		s.MedianWallMS = median(a.walls)
+		if len(a.ops) > 0 {
+			s.RecallByOp = make(map[string]Rate, len(a.ops))
+			for op, p := range a.ops {
+				s.RecallByOp[op] = Wilson(p.k, p.n)
+			}
+		}
 		out = append(out, s)
 	}
 	return out, nil

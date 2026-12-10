@@ -2,6 +2,7 @@ package score
 
 import (
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
@@ -106,6 +107,36 @@ func TestStrictVsLooseAndTolerance(t *testing.T) {
 	// loose: everything but wrongfile = 6
 	if a.RecallLoose.K != 6 || a.RecallLoose.N != 7 {
 		t.Fatalf("loose = %+v", a.RecallLoose)
+	}
+}
+
+func opCase(id, op string, line int) corpus.Case {
+	c := seeded(id, "a.go", line)
+	c.Mutation.Op = op
+	return c
+}
+
+func TestRecallByOp(t *testing.T) {
+	t.Parallel()
+	cases := []corpus.Case{
+		opCase("a1", "drop-assert", 10), opCase("a2", "drop-assert", 20), opCase("a3", "drop-assert", 30),
+		opCase("b1", "off-by-one", 40), opCase("b2", "off-by-one", 50), opCase("c1", "drop-err-check", 60),
+		unmod("u1", "approve"),
+	}
+	h := func(arm, id string, l int) results.Result { return ok(id, arm, "request_changes", 1, find("a.go", l)) }
+	full := []results.Result{h("full", "a1", 10), h("full", "a2", 99), h("full", "a3", 32), h("full", "b1", 40), h("full", "b2", 99), h("full", "c1", 63), ok("u1", "full", "approve", 1)}
+	errs := []results.Result{h("errs", "a1", 10), h("errs", "a2", 99), h("errs", "a3", 32), h("errs", "b1", 40), h("errs", "b2", 99), fail("c1", "errs"), ok("u1", "errs", "approve", 1)}
+	fullA := one(t, cases, full, 2)
+	errA := one(t, cases, errs, 2)
+	noneA := one(t, cases, []results.Result{fail("a1", "none"), ok("u1", "none", "approve", 1)}, 2)
+	if errA.RecallStrict != Wilson(3, 5) || !reflect.DeepEqual(errA.RecallByOp, map[string]Rate{"drop-assert": Wilson(2, 3), "off-by-one": Wilson(1, 2)}) {
+		t.Errorf("error arm = %+v", errA)
+	}
+	if fullA.RecallStrict != Wilson(3, 6) || !reflect.DeepEqual(fullA.RecallByOp, map[string]Rate{"drop-assert": Wilson(2, 3), "off-by-one": Wilson(1, 2), "drop-err-check": Wilson(0, 1)}) {
+		t.Errorf("full arm = %+v", fullA)
+	}
+	if noneA.RecallStrict != Wilson(0, 0) || noneA.RecallByOp != nil {
+		t.Errorf("no-seeded arm = %+v", noneA)
 	}
 }
 
