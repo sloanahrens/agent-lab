@@ -19,6 +19,9 @@ import (
 // no result for the arm. Neither enters a verdict rate's denominator. Timeouts
 // counts the errors that ran out of time, and TimeoutRate is Timeouts over the
 // arm's seeded, unmodified and error results; Missing is not in it.
+// ChainHalves counts the ok unmodified cases marked ChainHalf and ChainMiss is
+// their request_changes rate; FalseReject excludes them, while Agreement covers
+// every ok unmodified result.
 type ArmSummary struct {
 	Arm                                               string
 	Seeded, Unmodified                                int
@@ -26,6 +29,8 @@ type ArmSummary struct {
 	Timeouts                                          int
 	TimeoutRate                                       Rate
 	RecallStrict, RecallLoose, FalseReject, Agreement Rate
+	ChainHalves                                       int
+	ChainMiss                                         Rate
 	MedianWallMS                                      int64
 	// RecallByOp is each operation's strict recall over the arm's ok seeded
 	// cases; nil when the arm has no ok seeded case.
@@ -84,6 +89,7 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 	type acc struct {
 		sum                        ArmSummary
 		sk, sn, ln, fk, fn, ak, an int
+		ck, cn                     int
 		walls                      []int64
 		seen                       map[string]bool
 		ops                        map[string]opCount
@@ -134,9 +140,17 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 			}
 		case corpus.Unmodified:
 			a.sum.Unmodified++
-			a.fn++
-			if r.Verdict.Verdict == results.VerdictRequestChanges {
-				a.fk++
+			if c.ChainHalf {
+				a.sum.ChainHalves++
+				a.cn++
+				if r.Verdict.Verdict == results.VerdictRequestChanges {
+					a.ck++
+				}
+			} else {
+				a.fn++
+				if r.Verdict.Verdict == results.VerdictRequestChanges {
+					a.fk++
+				}
 			}
 			a.an++
 			if r.Verdict.Verdict == c.Recorded {
@@ -158,6 +172,7 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 		s.RecallStrict = Wilson(a.sk, a.sn)
 		s.RecallLoose = Wilson(a.ln, a.sn)
 		s.FalseReject = Wilson(a.fk, a.fn)
+		s.ChainMiss = Wilson(a.ck, a.cn)
 		s.Agreement = Wilson(a.ak, a.an)
 		s.MedianWallMS = median(a.walls)
 		if len(a.ops) > 0 {
