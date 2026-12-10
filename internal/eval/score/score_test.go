@@ -267,7 +267,11 @@ func TestMedianWall(t *testing.T) {
 }
 
 func arm(recallK, recallN, frK, frN int) ArmSummary {
-	return ArmSummary{RecallStrict: Wilson(recallK, recallN), FalseReject: Wilson(frK, frN)}
+	a := ArmSummary{RecallStrict: Wilson(recallK, recallN), FalseReject: Wilson(frK, frN)}
+	if recallN > 0 {
+		a.RecallByOp = map[string]Rate{"drop-assert": Wilson(recallK, recallN)}
+	}
+	return a
 }
 
 func TestDefaultBar(t *testing.T) {

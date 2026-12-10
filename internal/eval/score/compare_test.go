@@ -5,7 +5,11 @@ import "testing"
 // sumArm has k of n strict recalls and k of n false-rejects, so Decide has
 // scored cases to compare.
 func sumArm(arm string, recallK, frK, n int) ArmSummary {
-	return ArmSummary{Arm: arm, RecallStrict: Wilson(recallK, n), FalseReject: Wilson(frK, n)}
+	s := ArmSummary{Arm: arm, RecallStrict: Wilson(recallK, n), FalseReject: Wilson(frK, n)}
+	if n > 0 {
+		s.RecallByOp = map[string]Rate{"drop-assert": Wilson(recallK, n)}
+	}
+	return s
 }
 
 func TestMultiArmCompareRows(t *testing.T) {
