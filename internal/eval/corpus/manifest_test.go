@@ -1,6 +1,7 @@
 package corpus
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,14 @@ func TestValidateAcceptsGood(t *testing.T) {
 	if s != 1 || u != 1 {
 		t.Fatalf("counts %d %d", s, u)
 	}
+	t.Run("unmodified chain half", func(t *testing.T) {
+		t.Parallel()
+		m := good()
+		m.Cases[1].ChainHalf = true
+		if err := m.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestValidateRejects(t *testing.T) {
@@ -51,6 +60,14 @@ func TestValidateRejects(t *testing.T) {
 			t.Errorf("%s: validated", name)
 		}
 	}
+	t.Run("seeded chain half", func(t *testing.T) {
+		t.Parallel()
+		m := good()
+		m.Cases[0].ChainHalf = true
+		if err := m.Validate(); err == nil || err.Error() != "corpus: case gt-1-seeded: a seeded case cannot be a chain half" {
+			t.Fatalf("got %v", err)
+		}
+	})
 }
 
 func TestSaveLoadRoundTripAndCorrupt(t *testing.T) {
@@ -70,5 +87,37 @@ func TestSaveLoadRoundTripAndCorrupt(t *testing.T) {
 	}
 	if err := Save(p, Manifest{}); err == nil {
 		t.Fatal("saving an invalid manifest must fail")
+	}
+	for _, tc := range []struct {
+		name string
+		half bool
+	}{
+		{"chain half", true},
+		{"no chain half", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := good()
+			m.Cases[1].ChainHalf = tc.half
+			p := filepath.Join(t.TempDir(), "manifest.json")
+			if err := Save(p, m); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "chain_half"
+			if tc.half {
+				want = `"chain_half": true`
+			}
+			if bytes.Contains(b, []byte(want)) != tc.half {
+				t.Fatalf("chain_half in %s: %s", p, b)
+			}
+			got, err := Load(p)
+			if err != nil || got.Cases[1].ChainHalf != tc.half {
+				t.Fatalf("flag not kept: %+v %v", got.Cases[1], err)
+			}
+		})
 	}
 }

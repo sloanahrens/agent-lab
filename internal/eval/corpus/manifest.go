@@ -50,6 +50,9 @@ type Case struct {
 	Mutation *MutationRef `json:"mutation,omitempty"`
 	Verified bool         `json:"verified"`
 	Recorded string       `json:"recorded"`
+	// ChainHalf marks an unmodified case whose landing is the first half of a
+	// split chain, so a missing caller is by design.
+	ChainHalf bool `json:"chain_half,omitempty"`
 }
 
 // Manifest is the checked-in corpus description.
@@ -92,6 +95,9 @@ func (m Manifest) Validate() error {
 			}
 			if !c.Verified {
 				return fmt.Errorf("corpus: case %s: seeded case is not verified", c.ID)
+			}
+			if c.ChainHalf {
+				return fmt.Errorf("corpus: case %s: a seeded case cannot be a chain half", c.ID)
 			}
 		case Unmodified:
 			if c.Mutation != nil {
