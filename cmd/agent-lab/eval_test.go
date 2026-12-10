@@ -41,7 +41,7 @@ const evalConfigJSON = `{
   ],
   "baseline": "sonnet",
   "tolerance_lines": 3,
-  "bar": {"recall_margin": 0.10, "false_reject_margin": 0.05, "stay_recall_gap": 0.20, "stay_false_reject_gap": 0.10},
+  "bar": {"recall_margin": 0.10, "false_reject_margin": 0.05, "stay_recall_gap": 0.20, "stay_false_reject_gap": 0.10, "max_timeout_rate": 0.05},
   "parallel": 2,
   "om_bin": "om",
   "om_depth": "standard",

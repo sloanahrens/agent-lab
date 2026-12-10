@@ -45,6 +45,7 @@ type BarConfig struct {
 	FalseRejectMargin  float64 `json:"false_reject_margin"`
 	StayRecallGap      float64 `json:"stay_recall_gap"`
 	StayFalseRejectGap float64 `json:"stay_false_reject_gap"`
+	MaxTimeoutRate     float64 `json:"max_timeout_rate"`
 }
 
 // Config is the strict-decoded contents of config/eval.json.
@@ -134,7 +135,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("tolerance_lines must be >= 0, got %d", c.ToleranceLines)
 	}
 	b := c.Bar
-	if !unit(b.RecallMargin) || !unit(b.FalseRejectMargin) || !unit(b.StayRecallGap) || !unit(b.StayFalseRejectGap) {
+	if !unit(b.RecallMargin) || !unit(b.FalseRejectMargin) || !unit(b.StayRecallGap) || !unit(b.StayFalseRejectGap) || !unit(b.MaxTimeoutRate) {
 		return fmt.Errorf("bar values must be in [0,1], got %+v", b)
 	}
 	if b.RecallMargin > b.StayRecallGap {
@@ -241,6 +242,7 @@ func (c Config) ScoreBar() score.Bar {
 		FalseRejectMargin:  c.Bar.FalseRejectMargin,
 		StayRecallGap:      c.Bar.StayRecallGap,
 		StayFalseRejectGap: c.Bar.StayFalseRejectGap,
+		MaxTimeoutRate:     c.Bar.MaxTimeoutRate,
 	}
 }
 
