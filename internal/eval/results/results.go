@@ -105,6 +105,13 @@ func (r Result) Validate() error {
 	}
 }
 
+// IsTimeout reports whether an error result ran out of time: either the
+// harness's "om timed out" (omrun.Review) or om's own timeout, stored as
+// "om exit N:  deadline exceeded; stderr: ...".
+func IsTimeout(r Result) bool {
+	return r.Status == StatusError && (strings.HasPrefix(r.Err, "om timed out") || strings.Contains(r.Err, "deadline exceeded"))
+}
+
 // Dir is the directory for one arm's results on one date: root/date/arm.
 func Dir(root, date, arm string) (string, error) {
 	if !SafeName(date) || !SafeName(arm) {

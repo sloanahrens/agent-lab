@@ -126,3 +126,23 @@ func TestGet(t *testing.T) {
 		t.Fatal("file holding a different case id should be an error")
 	}
 }
+
+func TestIsTimeout(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		r    Result
+		want bool
+	}{
+		{"stored om deadline", Result{Status: StatusError, Err: "om exit 2:  deadline exceeded; stderr: connectors are disabled"}, true},
+		{"harness timeout", Result{Status: StatusError, Err: "om timed out: stderr tail"}, true},
+		{"other om exit", Result{Status: StatusError, Err: "om exit 2: some other failure"}, false},
+		{"did not run", Result{Status: StatusError, Err: "om did not run: boom"}, false},
+		{"ok with deadline text", Result{Status: StatusOK, Err: "deadline exceeded"}, false},
+		{"error with deadline err", Result{Status: StatusError, Err: "deadline exceeded"}, true},
+	} {
+		if IsTimeout(c.r) != c.want {
+			t.Errorf("%s: IsTimeout(%+v) != %v", c.name, c.r, c.want)
+		}
+	}
+}
