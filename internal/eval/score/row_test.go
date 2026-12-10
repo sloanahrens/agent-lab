@@ -38,14 +38,41 @@ func TestMultiArmRowCells(t *testing.T) {
 	}
 	want := map[string]string{
 		"Arm": "flash", "Recall (strict)": pct(s.RecallStrict), "Recall (loose)": pct(s.RecallLoose),
-		"False-reject": pct(s.FalseReject), "Agreement": pct(s.Agreement), "Scored (seeded / unmodified)": "7 / 3",
-		"Errors": "2", "Missing": "1", "Median wall (ms)": "1234", "Cost per review (USD)": "0.0123", "Against baseline": "recommend",
+		"False-reject (ordinary cases)": pct(s.FalseReject), "Chain-half rejects": "n/a", "Agreement": pct(s.Agreement), "Scored (seeded / unmodified)": "7 / 3",
+		"Errors": "2", "Timed out": "n/a", "Missing": "1", "Median wall (ms)": "1234", "Cost per review (USD)": "0.0123", "Against baseline": "recommend",
 	}
 	for name, text := range want {
 		i := columnIndex(t, name)
 		if got[i] != text {
 			t.Errorf("column %q = %q; want %q", name, got[i], text)
 		}
+	}
+}
+
+func TestMultiArmRowTimeoutAndChainHalfCells(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		summary ArmSummary
+		column  string
+		want    string
+	}{
+		{"timeout rate", ArmSummary{TimeoutRate: Wilson(3, 11)}, "Timed out", pct(Wilson(3, 11))},
+		{"chain-half rate", ArmSummary{ChainMiss: Wilson(1, 2)}, "Chain-half rejects", pct(Wilson(1, 2))},
+		{"zero timeout rate", ArmSummary{}, "Timed out", "n/a"},
+		{"zero chain-half rate", ArmSummary{}, "Chain-half rejects", "n/a"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := cells(t, ArmRow(tc.summary, "", ""))
+			if header := cells(t, strings.SplitN(TableHeader, "\n", 2)[0]); len(got) != len(header) {
+				t.Fatalf("row has %d cells; header has %d", len(got), len(header))
+			}
+			if i := columnIndex(t, tc.column); got[i] != tc.want {
+				t.Errorf("column %q = %q; want %q", tc.column, got[i], tc.want)
+			}
+		})
 	}
 }
 
