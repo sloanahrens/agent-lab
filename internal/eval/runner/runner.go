@@ -196,9 +196,7 @@ dispatch:
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if err := r.doCase(ctx, c); err != nil {
-				r.fail(fmt.Errorf("case %s: %w", c.ID, err))
-			}
+			r.doCase(ctx, c)
 		}()
 	}
 	wg.Wait()
@@ -210,41 +208,56 @@ dispatch:
 	return r.stats, ctx.Err()
 }
 
-func (r *run) doCase(ctx context.Context, c corpus.Case) (err error) {
+// doCase reviews every pending arm of c. A harness failure is recorded with
+// r.fail before the checkout's cleanup runs: cleanup frees the slot that
+// dispatch waits on, so the failure must already be known when it does.
+func (r *run) doCase(ctx context.Context, c corpus.Case) {
+	var cleanup func() error
+	var err error
+	defer func() {
+		if err != nil {
+			r.fail(fmt.Errorf("case %s: %w", c.ID, err))
+		}
+		if cleanup != nil {
+			if cerr := cleanup(); cerr != nil {
+				r.o.logf("case %s: cleanup: %v", c.ID, cerr)
+			}
+		}
+	}()
+	cleanup, err = r.review(ctx, c)
+}
+
+// review materialises c and runs its pending arms on the checkout. cleanup is
+// the checkout's cleanup, nil when none was made, and is returned with any
+// error so the caller can run it.
+func (r *run) review(ctx context.Context, c corpus.Case) (cleanup func() error, err error) {
 	o := r.o
 	work, skipped, err := o.pending(c)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	r.add(0, skipped, 0)
 	if len(work) == 0 {
-		return nil
+		return nil, nil
 	}
 	checkout, cleanup, err := o.Materialize(ctx, c)
 	if err != nil {
-		return fmt.Errorf("materialize: %w", err)
-	}
-	if cleanup != nil {
-		defer func() {
-			if cerr := cleanup(); cerr != nil {
-				o.logf("case %s: cleanup: %v", c.ID, cerr)
-			}
-		}()
+		return nil, fmt.Errorf("materialize: %w", err)
 	}
 	for _, w := range work {
 		if ctx.Err() != nil {
-			return nil
+			return cleanup, nil
 		}
 		res, err := o.Review(ctx, c, w.arm, checkout)
 		if err != nil {
-			return fmt.Errorf("arm %s: %w", w.arm.Name, err)
+			return cleanup, fmt.Errorf("arm %s: %w", w.arm.Name, err)
 		}
 		if res.CaseID != c.ID || res.Arm != w.arm.Name {
-			return fmt.Errorf("arm %s: reviewer returned a result for %s/%s", w.arm.Name, res.CaseID, res.Arm)
+			return cleanup, fmt.Errorf("arm %s: reviewer returned a result for %s/%s", w.arm.Name, res.CaseID, res.Arm)
 		}
 		res.OmVersion = o.OmVersion
 		if err := results.Write(w.dir, res, w.overwrite || o.Force); err != nil {
-			return fmt.Errorf("arm %s: %w", w.arm.Name, err)
+			return cleanup, fmt.Errorf("arm %s: %w", w.arm.Name, err)
 		}
 		errored := 0
 		if res.Status == results.StatusError {
@@ -253,5 +266,5 @@ func (r *run) doCase(ctx context.Context, c corpus.Case) (err error) {
 		r.add(1, 0, errored)
 		o.logf("case %s arm %s: %s", c.ID, w.arm.Name, res.Status)
 	}
-	return nil
+	return cleanup, nil
 }
