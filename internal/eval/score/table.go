@@ -2,13 +2,16 @@ package score
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
 // RenderTable formats an om-review eval with any number of arms as one
 // comparison table: a row per summary in the order of sums, the baseline
 // marked, each compared arm carrying its Comparison's recommendation, and
-// costCells' per-review cell (n/a when absent or nil costCells). It fails,
+// costCells' per-review cell (n/a when absent or nil costCells), then the
+// kindTable section when any summary has a per-kind recall. It fails,
 // returning no table and naming the arm, when baseline, a Comparison arm or a
 // costCells key names no summary.
 func RenderTable(sums []ArmSummary, baseline string, cmp []Comparison, costCells map[string]string) (string, error) {
@@ -43,6 +46,7 @@ func RenderTable(sums []ArmSummary, baseline string, cmp []Comparison, costCells
 		}
 		b.WriteString(ArmRow(s, against, costCells[s.Arm]))
 	}
+	b.WriteString(kindTable(sums))
 	b.WriteString("\n## Known limits\n\n")
 	b.WriteString("- There is one review per case per arm, so run-to-run noise is not measured.\n")
 	b.WriteString("- Mutants are synthetic and may not resemble real defects.\n")
@@ -50,4 +54,32 @@ func RenderTable(sums []ArmSummary, baseline string, cmp []Comparison, costCells
 	b.WriteString("- Agreement favours the production reviewer, whose verdicts are the recorded ones.\n")
 	b.WriteString("- Cost is a provider balance difference entered by hand; arms with no entry show n/a.\n")
 	return b.String(), nil
+}
+
+// kindTable is the blank line and per-kind recall section, n/a where an arm has none; "" if none.
+func kindTable(sums []ArmSummary) string {
+	ops := map[string]bool{}
+	for _, s := range sums {
+		for op := range s.RecallByOp {
+			ops[op] = true
+		}
+	}
+	if len(ops) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Recall by mutation kind\n\n| Mutation kind |")
+	for _, s := range sums {
+		fmt.Fprintf(&b, " %s |", strings.ReplaceAll(s.Arm, "|", "/"))
+	}
+	b.WriteString("\n|" + strings.Repeat("---|", len(sums)+1) + "\n")
+	for _, op := range slices.Sorted(maps.Keys(ops)) {
+		fmt.Fprintf(&b, "| %s |", strings.ReplaceAll(op, "|", "/"))
+		for _, s := range sums {
+			fmt.Fprintf(&b, " %s |", pct(s.RecallByOp[op]))
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\nThe recall gap of a comparison is the mean of the per-kind gaps over the kinds both arms scored.\n")
+	return b.String()
 }
