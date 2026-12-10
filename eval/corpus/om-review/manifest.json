@@ -1538,7 +1538,8 @@
       "landed": "931e3b98f6c9cc5bb0bbf116a9f74c5c137f86fd",
       "kind": "unmodified",
       "verified": false,
-      "recorded": "approve"
+      "recorded": "approve",
+      "chain_half": true
     },
     {
       "id": "gt-ervzdo-unmodified",
@@ -1674,7 +1675,8 @@
       "landed": "33aa9af1a65da259ba8345f8125a85273308c74b",
       "kind": "unmodified",
       "verified": false,
-      "recorded": "approve"
+      "recorded": "approve",
+      "chain_half": true
     },
     {
       "id": "gt-c7duii-unmodified",
