@@ -3,6 +3,7 @@ package corpus
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -53,6 +54,31 @@ func TestVerifyFailureTailsStderr(t *testing.T) {
 	}
 	if strings.Contains(msg, "secret-home") {
 		t.Fatalf("env leaked: %q", msg)
+	}
+}
+
+func TestVerifyKilled(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		exit   int
+		killed bool
+	}{{137, true}, {-1, true}, {2, false}} {
+		stderr := strings.Repeat("x", 1000) + "THE-END"
+		f := &execx.Fake{Handler: func(execx.Call) (execx.Output, error) {
+			return execx.Output{Exit: tc.exit, Stderr: []byte(stderr)}, nil
+		}}
+		o := VerifyOptions{Cmd: []string{"make"}, Home: "/h", Timeout: time.Minute}
+		err := Verify(context.Background(), f, "/co", o)
+		if got := errors.Is(err, ErrVerifyKilled); got != tc.killed {
+			t.Fatalf("exit %d: killed=%v, err %v", tc.exit, got, err)
+		}
+		if got := errors.Is(err, ErrVerifyFailed); got == tc.killed {
+			t.Fatalf("exit %d: failed=%v, err %v", tc.exit, got, err)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, fmt.Sprintf("exit %d", tc.exit)) || !strings.Contains(msg, "THE-END") || strings.Contains(msg, strings.Repeat("x", 301)) {
+			t.Fatalf("exit %d: message %q", tc.exit, msg)
+		}
 	}
 }
 
