@@ -27,6 +27,19 @@ agent-lab eval om-review report
 `corpus` selects the cases into a manifest, `run` reviews each case with every
 arm, and `report` prints the comparison table and writes `summary.md`.
 
+The manifest, `eval/corpus/om-review/manifest.json`, is frozen: every arm is
+scored on the same 120 cases, and it is not rebuilt, because a rebuilt corpus is
+a different benchmark. Its 60 seeded cases are mostly drop-assert (45 of 60, with
+8 off-by-one and 7 drop-err-check). `corpus` takes `spare`, `max_per_op` and
+`skip_ops` from `config/eval.json`.
+
+`report` judges an arm by the macro average of strict recall: over the mutation
+kinds both arms scored, it takes the baseline's recall minus the arm's for each
+kind and averages those gaps, so the 45 drop-assert cases do not decide alone.
+Pooled recall is shown for reference, not as the bar. The report's per-kind
+table, headed `## Recall by mutation kind`, shows each kind, and the
+false-reject gap is pooled over all unmodified cases.
+
 Besides its per-case results, a results date directory holds `run.json` (each
 arm's model, backend command, harness commit and om version) and `costs.json`
 (a hand-entered map of arm name to US dollars that `report` turns into cost per
