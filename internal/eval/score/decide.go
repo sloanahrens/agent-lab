@@ -4,9 +4,12 @@ package score
 // over the mutation kinds both arms scored. The candidate is recommended when
 // it is within RecallMargin of the baseline's recall and within
 // FalseRejectMargin of its false-reject rate; it is ruled out when it falls
-// behind by more than StayRecallGap or StayFalseRejectGap.
+// behind by more than StayRecallGap or StayFalseRejectGap. MaxTimeoutRate is
+// the highest timeout rate a candidate may have and still be recommended; 0
+// refuses any candidate that timed out.
 type Bar struct {
 	RecallMargin, FalseRejectMargin, StayRecallGap, StayFalseRejectGap float64
+	MaxTimeoutRate                                                     float64
 }
 
 // DefaultBar is the bar fixed before the eval ran: 10 and 5 points to
@@ -31,10 +34,15 @@ const (
 const epsilon = 1e-9
 
 // Decide compares the baseline (sonnet) with the candidate (flash) by the
-// macro average of strict recall over the mutation kinds both arms scored. An
-// arm with no scored unmodified case, or no mutation kind in common with the
-// other, makes the result Inconclusive.
+// macro average of strict recall over the mutation kinds both arms scored. A
+// candidate whose timeout rate exceeds bar.MaxTimeoutRate is Stay before any
+// other check; a candidate with no timeout data is not refused, and the
+// baseline's timeouts are never judged. An arm with no scored unmodified case,
+// or no mutation kind in common with the other, makes the result Inconclusive.
 func Decide(sonnet, flash ArmSummary, bar Bar) Recommendation {
+	if flash.TimeoutRate.N > 0 && flash.TimeoutRate.P > bar.MaxTimeoutRate+epsilon {
+		return Stay
+	}
 	if sonnet.FalseReject.N == 0 || flash.FalseReject.N == 0 {
 		return Inconclusive
 	}
