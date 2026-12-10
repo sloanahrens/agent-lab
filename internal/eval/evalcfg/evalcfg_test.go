@@ -36,10 +36,12 @@ func TestShippedConfigLoads(t *testing.T) {
 	if c.Baseline != "haiku" {
 		t.Fatalf("baseline = %q, want %q", c.Baseline, "haiku")
 	}
-	if !reflect.DeepEqual(c.VerifyCmd, []string{"make", "gate-test"}) {
+	// The shipped verify_cmd is the one the frozen om-review corpus was built
+	// with (al-jb5): a shell wrapper around make gate-test.
+	if v := c.VerifyCmd; len(v) != 3 || !reflect.DeepEqual(v[:2], []string{"sh", "-ec"}) || !strings.Contains(v[2], "make gate-test") {
 		t.Fatalf("verify_cmd = %v", c.VerifyCmd)
 	}
-	if c.Seed != 20261011 || c.Seeded != 60 || c.OmDepth != "standard" {
+	if c.Seed != 20261202 || c.Seeded != 60 || c.OmDepth != "standard" {
 		t.Fatalf("unexpected values: %+v", c)
 	}
 }
@@ -117,8 +119,8 @@ func TestValidateFailures(t *testing.T) {
 
 func TestMaxPerOpLoads(t *testing.T) {
 	t.Parallel()
-	if got := loadShipped(t).MaxPerOp; got != 0 {
-		t.Fatalf("shipped MaxPerOp = %d, want 0 (off)", got)
+	if got := loadShipped(t).MaxPerOp; got != 45 {
+		t.Fatalf("shipped MaxPerOp = %d, want 45 (the om-review corpus quota, al-jb5)", got)
 	}
 	b, err := os.ReadFile(shipped)
 	if err != nil {
@@ -140,8 +142,8 @@ func TestMaxPerOpLoads(t *testing.T) {
 
 func TestSpareLoads(t *testing.T) {
 	t.Parallel()
-	if got := loadShipped(t).Spare; got != 0 {
-		t.Fatalf("shipped Spare = %d, want 0 (Build's default)", got)
+	if got := loadShipped(t).Spare; got != 400 {
+		t.Fatalf("shipped Spare = %d, want 400 (the om-review corpus run, al-jb5)", got)
 	}
 	b, err := os.ReadFile(shipped)
 	if err != nil {
@@ -173,8 +175,8 @@ func TestSpareValidates(t *testing.T) {
 
 func TestSkipOpsConfigLoads(t *testing.T) {
 	t.Parallel()
-	if got := loadShipped(t).SkipOps; len(got) != 0 {
-		t.Fatalf("shipped SkipOps = %v, want empty", got)
+	if got := loadShipped(t).SkipOps; !reflect.DeepEqual(got, []string{"invert-cond"}) {
+		t.Fatalf("shipped SkipOps = %v, want [invert-cond] (the om-review corpus run, al-jb5)", got)
 	}
 	b, err := os.ReadFile(shipped)
 	if err != nil {
@@ -329,7 +331,7 @@ func TestLoadRejectsTrailingData(t *testing.T) {
 
 func TestMinLandedAt(t *testing.T) {
 	c := loadShipped(t)
-	if c.MinLandedAt != "2026-10-01T12:00:00Z" {
+	if c.MinLandedAt != "2026-11-02T00:00:00Z" {
 		t.Fatalf("shipped min_landed_at = %q", c.MinLandedAt)
 	}
 	for _, ok := range []string{"", "2026-10-01T12:00:00Z", "2026-10-01T12:00:00.5+02:00"} {

@@ -15,10 +15,13 @@
   "om_threshold": 0.6,
   "om_timeout_sec": 300,
   "verify_timeout_sec": 600,
-  "verify_cmd": ["make", "gate-test"],
+  "verify_cmd": ["sh","-ec","if [ $(du -sk \"$GOCACHE\" | cut -f1) -gt 62914560 ]; then go clean -cache; fi; c=$(git log --first-parent -1 --invert-grep --grep=\"^eval: seeded defect$\" --format=%H); git update-ref refs/remotes/origin/main \"$c^1\"; make gate-test >/work/verify-last.out 2>&1 && exit 0; rc=$?; grep -a -E \"FAIL|panic:\" /work/verify-last.out | head -40 >&2; tail -40 /work/verify-last.out >&2; exit $rc"],
   "seeded": 60,
+  "spare": 400,
+  "max_per_op": 45,
+  "skip_ops": ["invert-cond"],
   "unmodified": 60,
   "min_go_added": 5,
-  "min_landed_at": "2026-10-01T12:00:00Z",
-  "seed": 20261011
+  "min_landed_at": "2026-11-02T00:00:00Z",
+  "seed": 20261202
 }

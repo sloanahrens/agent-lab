@@ -1,0 +1,1748 @@
+{
+  "version": 1,
+  "seed": 20261202,
+  "repo": "gastown",
+  "ledger_sha256": "1d68092ff0c3a31bcbf33592c41a83a8d2a3a50b0dc38ee60cf20f53db808e58",
+  "cases": [
+    {
+      "id": "gt-sxqb9g-seeded",
+      "rig": "gastown",
+      "bead": "gt-sxqb9g",
+      "base": "7a05a66c02c9a5c466f798737adbb0b3c00e29b1",
+      "landed": "d3d78b776a95a362740118f2d4b097f61edbd55c",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/forgejoprov/run_test.go",
+        "line": 619,
+        "offset": 23485,
+        "orig": "if got := f.Permission(protectionRepo, user); got != permissionWrite {\n\t\tt.Errorf(\"%s holds %q on %s, want %q\", user, got, protectionRepo, permissionWrite)\n\t}",
+        "new": "",
+        "seed": 20261203
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-stclhk-seeded",
+      "rig": "gastown",
+      "bead": "gt-stclhk",
+      "base": "73d37fca04722897a18683be92ddb38c07f02095",
+      "landed": "9d584fb7863a6b68f7c26c5b9e8e5e9059e60227",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/cmd/town_cluster_live_object_test.go",
+        "line": 99,
+        "offset": 5787,
+        "orig": "if !found \u0026\u0026 got != nil {\n\t\t\t\tt.Errorf(\"liveVolume() absent answered with volume %v, want nil\", got)\n\t\t\t}",
+        "new": "",
+        "seed": 20261206
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-n9p12q-seeded",
+      "rig": "gastown",
+      "bead": "gt-n9p12q",
+      "base": "05140970d9f6fd65bfe3b9131cf68e7470ec703d",
+      "landed": "dd3224ecead62730f60d7a7f621e5c7c2c8e8a61",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/specdispatch/boxcheck_gatelint_test.go",
+        "line": 44,
+        "offset": 1640,
+        "orig": "if v := lintAcceptance(\"- [ ] \" + item); !v.Clean() {\n\t\t\t\tt.Fatalf(\"%q refused: %s\", item, v.Line(\"gt-good\"))\n\t\t\t}",
+        "new": "",
+        "seed": 20261207
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-9olxox-seeded",
+      "rig": "gastown",
+      "bead": "gt-9olxox",
+      "base": "bdcb3b43d775384a02b6ad494ec3c9cc986a8368",
+      "landed": "0c3febe56949637f8b3dd5f683a5fd597c839202",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/session/sandbox_runtime_test.go",
+        "line": 845,
+        "offset": 35689,
+        "orig": "if marker.body != taskfile.ModeFiles {\n\t\t\t\tt.Errorf(\"%s = %q, want %q\", runtimeModeFile, marker.body, taskfile.ModeFiles)\n\t\t\t}",
+        "new": "",
+        "seed": 20261208
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-32qsly-seeded",
+      "rig": "gastown",
+      "bead": "gt-32qsly",
+      "base": "f84c1dff3e4a6e3c4a150516a5194dba5b738bc9",
+      "landed": "783715240444577b7c9808facc93bcf4d86debad",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-err-check",
+        "file": "internal/daemon/overrun_guard.go",
+        "line": 1271,
+        "offset": 57338,
+        "orig": "return seat, false, \"\"",
+        "new": "_ = err",
+        "seed": 20261209
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-gnxclz-seeded",
+      "rig": "gastown",
+      "bead": "gt-gnxclz",
+      "base": "7270d9d1387e2183652be9ba65888ed2ee93b226",
+      "landed": "10e9bd95e8fd8d3a87066db1898473422a779764",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/daemon/seat_end_record_test.go",
+        "line": 235,
+        "offset": 9974,
+        "orig": "if err := os.WriteFile(path, []byte(body), 0o644); err != nil {\n\t\tt.Fatal(err)\n\t}",
+        "new": "",
+        "seed": 20261210
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-o6dpg6-seeded",
+      "rig": "gastown",
+      "bead": "gt-o6dpg6",
+      "base": "74fdbb8eb2da63d6cac47b1d5d3b3d2bd03965e0",
+      "landed": "f4880a37a79d784d457791543b66f147f1f07eb0",
+      "kind": "seeded",
+      "mutation": {
+        "op": "off-by-one",
+        "file": "internal/townbackup/verify.go",
+        "line": 179,
+        "offset": 6991,
+        "orig": "2",
+        "new": "3",
+        "seed": 20261212
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-527b6u-seeded",
+      "rig": "gastown",
+      "bead": "gt-527b6u",
+      "base": "3a0d5f54d116ba57ecdb5c8840f758b9594a5c19",
+      "landed": "1c5854bfdff21393fa0f9ab0915e1548056cd188",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/forgejoprov/workflow_list_test.go",
+        "line": 399,
+        "offset": 13100,
+        "orig": "if len(files.unguarded) \u003e 0 {\n\t\t\t\tt.Errorf(\"list touched without the lock: %v\", files.unguarded)\n\t\t\t}",
+        "new": "",
+        "seed": 20261213
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-8xshwm-seeded",
+      "rig": "gastown",
+      "bead": "gt-8xshwm",
+      "base": "4e67a51e7b58f3155801ce3e70c82d65602ac68d",
+      "landed": "05eb19cbb28b85e9b8118d143fe29f0fed2bbc68",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "cmd/bdgw/serve_test.go",
+        "line": 766,
+        "offset": 25021,
+        "orig": "if sc.pushAddr != \"\" {\n\t\tt.Fatalf(`--push-addr \"\" left pushAddr = %q, want empty`, sc.pushAddr)\n\t}",
+        "new": "",
+        "seed": 20261220
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-q6okcx-seeded",
+      "rig": "gastown",
+      "bead": "gt-q6okcx",
+      "base": "3b1ae53c1da0e1bba384bb3d741b19ca64ede1ad",
+      "landed": "9c80930a80776b32981dcd65a243d3068b0da06a",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/land/candidate_test.go",
+        "line": 2432,
+        "offset": 103428,
+        "orig": "if tt.wantErr == ErrCIStillRunning {\n\t\t\t\tvar still *StillRunningError\n\t\t\t\tif !errors.As(res.Err, \u0026still) || still.RunID != 0 || strings.Contains(res.Err.Error(), \"run 0\") {\n\t\t\t\t\tt.Fatalf(\"err = %v; want a *StillRunningError on %s naming no run\", res.Err, shortSHA(sha))\n\t\t\t\t}\n\t\t\t}",
+        "new": "",
+        "seed": 20261221
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-kwji8r-seeded",
+      "rig": "gastown",
+      "bead": "gt-kwji8r",
+      "base": "6c4c4f7084281f8bf9503e248025a9b1ee26af1f",
+      "landed": "3734a9a2d7a6b9d302c7be0d1b1b2f3f2b25fa0e",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/seatfacts/seatfacts_test.go",
+        "line": 107,
+        "offset": 2831,
+        "orig": "if err == nil {\n\t\t\t\t\tt.Fatalf(\"Read = %+v, nil error; want the held facts and an error\", got)\n\t\t\t\t}",
+        "new": "",
+        "seed": 20261222
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-fca95u-seeded",
+      "rig": "gastown",
+      "bead": "gt-fca95u",
+      "base": "c0cb828109cf247e7a51459a38fbe73864c3bc14",
+      "landed": "d62decf9ace6c2f9c7c367ee8702ffdcb09680b8",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/land/rounds_sequence_test.go",
+        "line": 40,
+        "offset": 1284,
+        "orig": "if msg := omRoundNumberProblem(rounds); msg != \"\" {\n\t\tt.Fatalf(\"om would refuse the rendered rounds: %s\", msg)\n\t}",
+        "new": "",
+        "seed": 20261224
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-fuy5nx-seeded",
+      "rig": "gastown",
+      "bead": "gt-fuy5nx",
+      "base": "dc8eb52de7a4ab4a10a7d2834ef40b259525fbdc",
+      "landed": "e249bf39aa896931f91ca22bf1dc01df33abdd6a",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/cmd/update_preflight_test.go",
+        "line": 94,
+        "offset": 3052,
+        "orig": "if wantErr != nil \u0026\u0026 !errors.Is(err, wantErr) {\n\t\tt.Errorf(\"PreSwap error = %v, want it to wrap %v\", err, wantErr)\n\t}",
+        "new": "",
+        "seed": 20261226
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-yq2o7p-seeded",
+      "rig": "gastown",
+      "bead": "gt-yq2o7p",
+      "base": "39d084414116d97c1f0bbdcb603adf36b3b0ce45",
+      "landed": "1068b65e6106ce6c61eca3f0e51a5195e64ac8da",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/cmd/town_state_seed_test.go",
+        "line": 1275,
+        "offset": 50492,
+        "orig": "if strings.Contains(out.String(), \"is absent on the host\") {\n\t\tt.Errorf(\"the rehearsal printed the live copy's absent-file line:\\n%s\", out.String())\n\t}",
+        "new": "",
+        "seed": 20261228
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-68u2wx-seeded",
+      "rig": "gastown",
+      "bead": "gt-68u2wx",
+      "base": "6d6819bb5d6e91404c6c8cbb85f49ac13276c6f8",
+      "landed": "ad3c5b798fe84ce998df163065aa04385b7014d3",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/attention/rules_test.go",
+        "line": 225,
+        "offset": 7266,
+        "orig": "if got := RuleFor(Item{Kind: tc.kind, Key: \"seat-oom:seat\"}); got != tc.wantRule {\n\t\t\tt.Fatalf(\"RuleFor(%q) = %q, want %q\", tc.kind, got, tc.wantRule)\n\t\t}",
+        "new": "",
+        "seed": 20261231
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-rp1ku6-seeded",
+      "rig": "gastown",
+      "bead": "gt-rp1ku6",
+      "base": "f1d6765511e11c38bd4510a529534c21c0669501",
+      "landed": "a15dac8f743865c20bc3fa69b24d705d009857ca",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/bdgateway/server_test.go",
+        "line": 1144,
+        "offset": 43379,
+        "orig": "if len(body.Calls) != 1 {\n\t\t\t\tt.Fatalf(\"served calls = %+v, want the one read-failure line\", body.Calls)\n\t\t\t}",
+        "new": "",
+        "seed": 20261232
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-e1sd0v-seeded",
+      "rig": "gastown",
+      "bead": "gt-e1sd0v",
+      "base": "bc8a3dbcdd0c6ff360e827b356188e0f54a4517c",
+      "landed": "649791164848dafef93f364bb3a3b564f681167e",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/daemon/sandbox_seat_ready_test.go",
+        "line": 65,
+        "offset": 2739,
+        "orig": "if !strings.Contains(logs.String(), tt.wantLog) {\n\t\t\t\tt.Errorf(\"log %q does not report %q\", logs.String(), tt.wantLog)\n\t\t\t}",
+        "new": "",
+        "seed": 20261233
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-hbv195-seeded",
+      "rig": "gastown",
+      "bead": "gt-hbv195",
+      "base": "dbe1561cff3af339ecba8d2e154939d94d3e39cd",
+      "landed": "33a9ca161b5ca8ed15c65196242ba37e44c7297e",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/testpolicy/cmd/tierwall/main_test.go",
+        "line": 463,
+        "offset": 20146,
+        "orig": "if len(lines) != 2 {\n\t\tt.Fatalf(\"series = %q, want two lines\", data)\n\t}",
+        "new": "",
+        "seed": 20261234
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-jpiyd4-seeded",
+      "rig": "gastown",
+      "bead": "gt-jpiyd4",
+      "base": "378ca5851a7d239bdbaac38168d1c4eeaeaacf10",
+      "landed": "d772a7e5b4a0aab6ca0b93bd1a740d72cd837431",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/cmd/dashboard_trend_unread_test.go",
+        "line": 134,
+        "offset": 4235,
+        "orig": "if err := os.WriteFile(landingsPath(t, town, \"goodrig\"), []byte(`{\"bead\":\"gt-good\"}`+\"\\n\"), 0o644); err != nil {\n\t\t\tt.Fatal(err)\n\t\t}",
+        "new": "",
+        "seed": 20261235
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-7rv1ee-seeded",
+      "rig": "gastown",
+      "bead": "gt-7rv1ee",
+      "base": "24d24da2abe73112e0f2b9c9c3c4e26b9417cec2",
+      "landed": "3a555e0e9874645b712ab41a261f320131a1d8b0",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/cmd/jobs_test.go",
+        "line": 261,
+        "offset": 8556,
+        "orig": "if !strings.Contains(err.Error(), \"backup root\") {\n\t\t\tt.Fatalf(\"error = %v, want it to name the backup root\", err)\n\t\t}",
+        "new": "",
+        "seed": 20261236
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-n97k6u-seeded",
+      "rig": "gastown",
+      "bead": "gt-n97k6u",
+      "base": "1963aaba45baff38dcc435af1f0dd4c06edb3ce4",
+      "landed": "b50f6527f426589b9834b1dc37bd5bd011589318",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/bdgateway/server_test.go",
+        "line": 504,
+        "offset": 18839,
+        "orig": "if got := log.Stats(); got.Calls != 0 || got.Errors != 0 || got.Dropped != 0 || len(got.Verbs) != 0 {\n\t\tt.Errorf(\"Stats = %+v, want every counter at zero\", got)\n\t}",
+        "new": "",
+        "seed": 20261238
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-yzgory-seeded",
+      "rig": "gastown",
+      "bead": "gt-yzgory",
+      "base": "b00d51606331391f0afd07b69968ed53d22142f5",
+      "landed": "f73fd89c5fdd7ce756a95da8b338d98271f0f6d9",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/daemon/landing_bookqueue_shutdown_test.go",
+        "line": 68,
+        "offset": 2421,
+        "orig": "if err := within(t, 5*time.Second, \"shutdown after the job ended\", done); err != nil {\n\t\t\t\tt.Fatalf(\"shutdown: %v\", err)\n\t\t\t}",
+        "new": "",
+        "seed": 20261240
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-cc2cag-seeded",
+      "rig": "gastown",
+      "bead": "gt-cc2cag",
+      "base": "39e91542d1c310add9079482f4160f7948823579",
+      "landed": "cea49715f652d5b5b057b3b6eb00c2e1f0d9f9bb",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/polecat/manager_agentbead_read_test.go",
+        "line": 32,
+        "offset": 1051,
+        "orig": "if _, _, err := mgr.ReadAgentBead(mgr.agentBeadID(\"ghost\")); !errors.Is(err, storeErr) {\n\t\tt.Errorf(\"ReadAgentBead(unknown) err = %v, want the store's %v\", err, storeErr)\n\t}",
+        "new": "",
+        "seed": 20261243
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-a1i8gc-seeded",
+      "rig": "gastown",
+      "bead": "gt-a1i8gc",
+      "base": "6109a14e85fb10d07818a28607d1d2af3b9d8991",
+      "landed": "7bb2233d2824471a92d497f6da896f3f1028fb10",
+      "kind": "seeded",
+      "mutation": {
+        "op": "off-by-one",
+        "file": "internal/gtwrap/follow.go",
+        "line": 14,
+        "offset": 452,
+        "orig": "2",
+        "new": "3",
+        "seed": 20261244
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-r4cgp0-seeded",
+      "rig": "gastown",
+      "bead": "gt-r4cgp0",
+      "base": "593ce7a5c1c84e4c22f4dee7cf005ae3dd96bad9",
+      "landed": "5d23fcd832b1a6f28eca7138aab66d6b83463f37",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/vmstart/start_test.go",
+        "line": 600,
+        "offset": 23183,
+        "orig": "if at := callIndexAfter(r.calls, kindNodeArgv, 0); at \u003e= 0 {\n\t\t\t\tt.Fatalf(\"node start ran at call %d, want none: %q\", at, r.calls)\n\t\t\t}",
+        "new": "",
+        "seed": 20261245
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-nh8o4f-seeded",
+      "rig": "gastown",
+      "bead": "gt-nh8o4f",
+      "base": "8bcd4fdca5aba52c84e589640f0f028cb218aa3b",
+      "landed": "1ac4e6a69ece1c128bc7843dd9e030f743e8a56b",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/presubmit/redbasestable_test.go",
+        "line": 94,
+        "offset": 3405,
+        "orig": "if last := f.log[len(f.log)-1]; last != \"Lstat \"+redBaseStableParent {\n\t\tt.Errorf(\"calls = %v, want the created parent inspected again last\", f.log)\n\t}",
+        "new": "",
+        "seed": 20261247
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-idz2gw-seeded",
+      "rig": "gastown",
+      "bead": "gt-idz2gw",
+      "base": "a8c47aa7ebfc04d5e3bc484e5e72024fa3e0f7f9",
+      "landed": "992c3d2dbc0a32b16bcf5d657bcc03f2b77d6f0a",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/cmd/dashboard_landings_read_test.go",
+        "line": 100,
+        "offset": 3092,
+        "orig": "if _, ok := l.stamps[badPath]; ok {\n\t\tt.Errorf(\"stamps remembers %s after a failed read, want it forgotten\", badPath)\n\t}",
+        "new": "",
+        "seed": 20261249
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-hnbpyp-seeded",
+      "rig": "gastown",
+      "bead": "gt-hnbpyp",
+      "base": "e55f9efbd7d7293d00f21f3d06f4e1967463ebb1",
+      "landed": "38a9863cac7d3c7577e4c34111c2245550e0cee6",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/land/omisolate_test.go",
+        "line": 272,
+        "offset": 9517,
+        "orig": "if got := err.Error(); strings.Contains(got, \"another review's reply\") {\n\t\tt.Fatalf(\"error quotes another review's reply: %s\", got)\n\t}",
+        "new": "",
+        "seed": 20261250
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-h7f9cc-seeded",
+      "rig": "gastown",
+      "bead": "gt-h7f9cc",
+      "base": "e40e62d9fee63c6441f9a78ad86e7ecdee7e7f76",
+      "landed": "874ebd60f78f60c427c8e6db10d7670b86c79b55",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/daemon/escalation_close_nudge_test.go",
+        "line": 159,
+        "offset": 5015,
+        "orig": "if len(got) != 1 {\n\t\tt.Fatalf(\"tick after close: %d nudges, want 1\", len(got))\n\t}",
+        "new": "",
+        "seed": 20261252
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-bqgz2b-seeded",
+      "rig": "gastown",
+      "bead": "gt-bqgz2b",
+      "base": "d9ecc903a5885b48a23d528f32d34b6f1a8a3916",
+      "landed": "f39ee6d0b035c3359d1ec2d6b0558abd2fe8380f",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/dashboard/claude_plan_month_test.go",
+        "line": 687,
+        "offset": 24236,
+        "orig": "if got != want {\n\t\t\t\t\tt.Errorf(\"the carried week is %+v, want %+v\", got, want)\n\t\t\t\t}",
+        "new": "",
+        "seed": 20261259
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-i9xk62-seeded",
+      "rig": "gastown",
+      "bead": "gt-i9xk62",
+      "base": "a5dd9775a8deee6083c2bf6e73334646bf213e45",
+      "landed": "94f59733b609590e3e066912b466a8e37e7b1eff",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/cmd/agent_resume_test.go",
+        "line": 54,
+        "offset": 1758,
+        "orig": "if !strings.Contains(out.String(), \"resumed\") {\n\t\tt.Errorf(\"output = %q, want the resumed notice\", out.String())\n\t}",
+        "new": "",
+        "seed": 20261261
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-evkjyw-seeded",
+      "rig": "gastown",
+      "bead": "gt-evkjyw",
+      "base": "c10c37d96036d8938a06e6e4eb6280fe6de3b289",
+      "landed": "b527d72e3c1cd8be74af13b8e77de53a7817a443",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/update/run_test.go",
+        "line": 1302,
+        "offset": 41449,
+        "orig": "if final.Outcome != OutcomeOK {\n\t\tt.Errorf(\"Outcome = %q, want %q\", final.Outcome, OutcomeOK)\n\t}",
+        "new": "",
+        "seed": 20261262
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-ib4404-seeded",
+      "rig": "gastown",
+      "bead": "gt-ib4404",
+      "base": "fc4f2a844aa3e00ccdefc190b457823822984b0e",
+      "landed": "7d72cdf606b32cdd1df6a048f632b19f93c139a1",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/deployercred/store_disk_test.go",
+        "line": 43,
+        "offset": 1486,
+        "orig": "if err != nil {\n\t\t\tt.Fatalf(\"Disk.Lstat of %s: %v\", dir, err)\n\t\t}",
+        "new": "",
+        "seed": 20261265
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-3a3ave-seeded",
+      "rig": "gastown",
+      "bead": "gt-3a3ave",
+      "base": "a9f9aab84d4fa23af776857491f9c1adb677cba9",
+      "landed": "5d68882d42ed5a28fe15609797c987df64bf29a1",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/dashboard/claude_plan_history_test.go",
+        "line": 194,
+        "offset": 6095,
+        "orig": "if err != nil {\n\t\t\t\t\tt.Fatalf(\"the history is gone after the read: %v\", err)\n\t\t\t\t}",
+        "new": "",
+        "seed": 20261270
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-p7ahsx-seeded",
+      "rig": "gastown",
+      "bead": "gt-p7ahsx",
+      "base": "91f43fe89c62354e8b43981614cb8cc8c1179c59",
+      "landed": "86cfefbacb8053557bb8055506703dfe79ef73d0",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/landworker/reviewpool_test.go",
+        "line": 216,
+        "offset": 6663,
+        "orig": "if n := len(rev.reviewed()); n != 2 {\n\t\tt.Errorf(\"reviewer called %d times after a later offer, want 2\", n)\n\t}",
+        "new": "",
+        "seed": 20261271
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-gyyh72-seeded",
+      "rig": "gastown",
+      "bead": "gt-gyyh72",
+      "base": "05273fa46e8d3da652610a7f0b6fed4af3040f82",
+      "landed": "b847d8ec04cb25f15958ab73682fafa2185f4a73",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/daemon/patrol_scan_cuts_test.go",
+        "line": 204,
+        "offset": 7883,
+        "orig": "if got := r.logs.String(); got != \"\" {\n\t\t\t\tt.Errorf(\"log = %q, want nothing: a nil config runs neither sweep\", got)\n\t\t\t}",
+        "new": "",
+        "seed": 20261272
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-uds0gt-seeded",
+      "rig": "gastown",
+      "bead": "gt-uds0gt",
+      "base": "7882bac7999fc7318fc6ed467f1873d4483a4839",
+      "landed": "7e4a2d333b7e97bd8af1de73f5b71d291b7736f3",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/daemon/sandbox_seat_end_outbox_test.go",
+        "line": 1222,
+        "offset": 46462,
+        "orig": "if want := \"sandbox seat end \" + endRig + \"/\" + endPolecat + \": the seat's stop\"; !strings.Contains(logs.String(), want) {\n\t\tt.Errorf(\"log %q does not name the seat's stop, want %q\", logs.String(), want)\n\t}",
+        "new": "",
+        "seed": 20261276
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-reaao6-seeded",
+      "rig": "gastown",
+      "bead": "gt-reaao6",
+      "base": "16442e2fc66ff3ab595ddcceb28733e922a24b2d",
+      "landed": "5cd6a154cd598ed44f1a9b8370a0a8aacbaeea0a",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/done/done_filemode_branch_test.go",
+        "line": 81,
+        "offset": 2839,
+        "orig": "if s.throwawayRan || s.binaryRan {\n\t\tt.Errorf(\"throwaway ran = %v, binary ran = %v; want neither with the allow option set\", s.throwawayRan, s.binaryRan)\n\t}",
+        "new": "",
+        "seed": 20261277
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-aqosn2-seeded",
+      "rig": "gastown",
+      "bead": "gt-aqosn2",
+      "base": "3edc4cb6191d6c0d87bf79967701bf8d437b94aa",
+      "landed": "d80e82fbde43166f9b7ab52fd2e3fec6f4638559",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/tiersweep/gtbuild_test.go",
+        "line": 185,
+        "offset": 5252,
+        "orig": "if len(removed) != 1 || removed[0] != dir {\n\t\t\t\tt.Errorf(\"removals = %v, want just the build directory %s\", removed, dir)\n\t\t\t}",
+        "new": "",
+        "seed": 20261278
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-1n7lhr-seeded",
+      "rig": "gastown",
+      "bead": "gt-1n7lhr",
+      "base": "facb4c7702ed6d0608f9bd1a8fe4efa649db4359",
+      "landed": "9afb9c78e0eacd80ea5515f4c53b127878e80879",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/cmd/town_deployer_test.go",
+        "line": 424,
+        "offset": 12482,
+        "orig": "if err != nil {\n\t\tt.Fatalf(\"could not generate the test certificate key: %v\", err)\n\t}",
+        "new": "",
+        "seed": 20261281
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-yfzfvu-seeded",
+      "rig": "gastown",
+      "bead": "gt-yfzfvu",
+      "base": "cb8e66221ab34113e6aa2472d3607b2c24a5497e",
+      "landed": "d31a9f7f86047bde425103ef6a03f2b514609126",
+      "kind": "seeded",
+      "mutation": {
+        "op": "off-by-one",
+        "file": "internal/cmd/overseer_backlog.go",
+        "line": 17,
+        "offset": 759,
+        "orig": "0",
+        "new": "1",
+        "seed": 20261283
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-i8wprl-seeded",
+      "rig": "gastown",
+      "bead": "gt-i8wprl",
+      "base": "105c61ba5f6181c718f58ded25aa41cbaf47d610",
+      "landed": "041dbbf71ab68353064eba40163caa82da66a468",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/daemon/ci_cache_trim_scripts_integration_test.go",
+        "line": 869,
+        "offset": 36077,
+        "orig": "if reply.afterKiB != reply.beforeKiB {\n\t\tt.Errorf(\"after_kib = %d, want before_kib, %d: an empty selection removes nothing\", reply.afterKiB, reply.beforeKiB)\n\t}",
+        "new": "",
+        "seed": 20261284
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-23heja-seeded",
+      "rig": "gastown",
+      "bead": "gt-23heja",
+      "base": "b0f37afd62ee7a26deef6a31eec2de9df870bf94",
+      "landed": "2be8567242e5859013b3e62afd4fb01c6ff3f993",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/daemon/tier_sweep_runner_lost_test.go",
+        "line": 75,
+        "offset": 2974,
+        "orig": "if launches != 0 {\n\t\t\tt.Errorf(\"launches = %d after a failed drop, want none\", launches)\n\t\t}",
+        "new": "",
+        "seed": 20261285
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-lc16x3-seeded",
+      "rig": "gastown",
+      "bead": "gt-lc16x3",
+      "base": "777504a11c56eec9e9b150bb132ebb883c1c2b65",
+      "landed": "df507020d866294f6a3d1b798761790e639c148d",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/daemon/maintenance_gc_guard_test.go",
+        "line": 371,
+        "offset": 11616,
+        "orig": "if got := strings.Join(f.gcCalls, \",\"); got != \"hq\" {\n\t\tt.Errorf(\"gc calls = %q, want hq from the server's list, not gt from the data dir\", got)\n\t}",
+        "new": "",
+        "seed": 20261288
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-7ypase-seeded",
+      "rig": "gastown",
+      "bead": "gt-7ypase",
+      "base": "dabe48cae06a84a0d095cd3264b7f80c5edb0cf3",
+      "landed": "1af7faeee542275328c31efb6db2d82ee6d53826",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/daemon/deepseek_balance_patrol_test.go",
+        "line": 1220,
+        "offset": 46865,
+        "orig": "if *got != tt.want {\n\t\t\t\tt.Errorf(\"deepSeekPerHour = %v, want %v\", *got, tt.want)\n\t\t\t}",
+        "new": "",
+        "seed": 20261289
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-du9cbn-seeded",
+      "rig": "gastown",
+      "bead": "gt-du9cbn",
+      "base": "7374b9c4e2ea0411ff18e4b3ed22f4f025e43c7d",
+      "landed": "6fe9aa56ab7945565f12b717984d93446d967280",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/cmd/polecat_gitstate_record_test.go",
+        "line": 111,
+        "offset": 4091,
+        "orig": "if got := out.String(); !strings.Contains(got, \"could not read the polecat's seat record\") || strings.Contains(got, \"agent bead\") {\n\t\t\t\t\tt.Errorf(\"report = %q, want the seat record named and no agent bead\", got)\n\t\t\t\t}",
+        "new": "",
+        "seed": 20261290
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-gg9hv.49-seeded",
+      "rig": "gastown",
+      "bead": "gt-gg9hv.49",
+      "base": "d5828ac181692c389e3845177a6342a825fabfcc",
+      "landed": "8a6fa234a9ba42a7c099ee0ebd75f40b2dee4517",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/sweeprunner/golden_test.go",
+        "line": 135,
+        "offset": 5551,
+        "orig": "if !pod.ownedBy(\"forgejo\") {\n\t\tt.Error(\"the live Forgejo pod is not owned by deployment forgejo\")\n\t}",
+        "new": "",
+        "seed": 20261291
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-27jo2v-seeded",
+      "rig": "gastown",
+      "bead": "gt-27jo2v",
+      "base": "ef99c105bf895a82ca9b007d1669a407607e876e",
+      "landed": "fa764039dfc139ea40a22a027f29010192a55c92",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/plugin/sync_test.go",
+        "line": 689,
+        "offset": 22970,
+        "orig": "if isBuildOutputOf(\"bin/p\", \"bin/helper\") {\n\t\tt.Error(`isBuildOutputOf(\"bin/p\", \"bin/helper\") = true, want false`)\n\t}",
+        "new": "",
+        "seed": 20261292
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-gxpcoy-seeded",
+      "rig": "gastown",
+      "bead": "gt-gxpcoy",
+      "base": "a48cab929e3ae6ff1a366397f95be9bd6cb87302",
+      "landed": "b48cae9b34f322d9e7915757b334bb73c76dd75c",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-assert",
+        "file": "internal/cmd/dashboard_trend_test.go",
+        "line": 403,
+        "offset": 14071,
+        "orig": "if err := os.Remove(l.path); err != nil {\n\t\t\t\t\tt.Fatal(err)\n\t\t\t\t}",
+        "new": "",
+        "seed": 20261295
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-ym0o68-seeded",
+      "rig": "gastown",
+      "bead": "gt-ym0o68",
+      "base": "8efb98ede8b59e3a0edb4bff08fa663fed8e09bf",
+      "landed": "6d4c520b73237dfb1640c6a3aeb9b0815ff946de",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-err-check",
+        "file": "internal/daemon/tier_sweep.go",
+        "line": 4548,
+        "offset": 197343,
+        "orig": "return",
+        "new": "_ = err",
+        "seed": 20261297
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-vb9uvb-seeded",
+      "rig": "gastown",
+      "bead": "gt-vb9uvb",
+      "base": "aed9fef9d701f929fd6911fc9a00db9f616dd0f1",
+      "landed": "8e634eac737acfb4d4328c78ab9873bc0cfe019b",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-err-check",
+        "file": "internal/dashboard/hub.go",
+        "line": 769,
+        "offset": 24859,
+        "orig": "return",
+        "new": "_ = err",
+        "seed": 20261298
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-cleg72-seeded",
+      "rig": "gastown",
+      "bead": "gt-cleg72",
+      "base": "1ac4e6a69ece1c128bc7843dd9e030f743e8a56b",
+      "landed": "a3797d16fa3ace6768d74a560ada3d4b72d28379",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-err-check",
+        "file": "internal/cmd/polecat.go",
+        "line": 4056,
+        "offset": 170927,
+        "orig": "return \"\"",
+        "new": "_ = err",
+        "seed": 20261310
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-e57cks-seeded",
+      "rig": "gastown",
+      "bead": "gt-e57cks",
+      "base": "d3f3805595502b4f4d9b3451cbe5bfd2d51294a5",
+      "landed": "b9a93cfdd0da6c31fb012a38dfbe79a975aaf3b5",
+      "kind": "seeded",
+      "mutation": {
+        "op": "off-by-one",
+        "file": "internal/daemon/attention.go",
+        "line": 897,
+        "offset": 43957,
+        "orig": "0",
+        "new": "1",
+        "seed": 20261312
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-m1azbk-seeded",
+      "rig": "gastown",
+      "bead": "gt-m1azbk",
+      "base": "a01dc3b9855b8d0cd29d239108d1ba04a84fb90a",
+      "landed": "cde5e53d8e398159cf3c8bb9721364a328e59771",
+      "kind": "seeded",
+      "mutation": {
+        "op": "off-by-one",
+        "file": "internal/shelltier/logtail.go",
+        "line": 85,
+        "offset": 3010,
+        "orig": "0",
+        "new": "1",
+        "seed": 20261318
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-ag3nyy-seeded",
+      "rig": "gastown",
+      "bead": "gt-ag3nyy",
+      "base": "d31a9f7f86047bde425103ef6a03f2b514609126",
+      "landed": "b249c532f1d0d4a8d30c057e7bca8d9a3b136d3f",
+      "kind": "seeded",
+      "mutation": {
+        "op": "off-by-one",
+        "file": "internal/cmd/overseer_ready.go",
+        "line": 15,
+        "offset": 506,
+        "orig": "0",
+        "new": "1",
+        "seed": 20261321
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-0duey0-seeded",
+      "rig": "gastown",
+      "bead": "gt-0duey0",
+      "base": "eb0ac73dd66b2b1d80ffd73714dbefa73e041378",
+      "landed": "1468d78042a7e3370e06d6fbc63cbd434f0f0ebd",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-err-check",
+        "file": "internal/intent/intent.go",
+        "line": 723,
+        "offset": 28295,
+        "orig": "return false, fmt.Errorf(\"reading intent record %q: %w\", path, err)",
+        "new": "_ = err",
+        "seed": 20261332
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-0s1wne-seeded",
+      "rig": "gastown",
+      "bead": "gt-0s1wne",
+      "base": "955a7252278d9d06a24db09fb0752ef86ee3ca0f",
+      "landed": "a0fc462023f523e975aecf688eed1b557cf3d491",
+      "kind": "seeded",
+      "mutation": {
+        "op": "off-by-one",
+        "file": "internal/bdgateway/executor.go",
+        "line": 847,
+        "offset": 31115,
+        "orig": "0",
+        "new": "1",
+        "seed": 20261338
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-xg1avw-seeded",
+      "rig": "gastown",
+      "bead": "gt-xg1avw",
+      "base": "fc524c7ad52f38b806b4b348de2a3de6a1b60cf8",
+      "landed": "2b73af2f6a91c7e3fce23f80e8262f562d42e23f",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-err-check",
+        "file": "internal/daemon/town_state_nightly.go",
+        "line": 36,
+        "offset": 1292,
+        "orig": "return fmt.Errorf(\"town-state backup: creating %s: %w\", partial, err)",
+        "new": "_ = err",
+        "seed": 20261356
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-5ep35a-seeded",
+      "rig": "gastown",
+      "bead": "gt-5ep35a",
+      "base": "1c7fb0f66b32dfe165b9d2de8f0bacc48da7b563",
+      "landed": "44901a578a7632040fe482f68396fda59343b14b",
+      "kind": "seeded",
+      "mutation": {
+        "op": "off-by-one",
+        "file": "internal/cmd/land_rework_stats.go",
+        "line": 330,
+        "offset": 12094,
+        "orig": "0",
+        "new": "1",
+        "seed": 20261364
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-5izpa-seeded",
+      "rig": "gastown",
+      "bead": "gt-5izpa",
+      "base": "306b5894a7e673fde489551c50fc4dae2f3c13e3",
+      "landed": "9a96f79328daf99227603f19e6cf13679e826417",
+      "kind": "seeded",
+      "mutation": {
+        "op": "drop-err-check",
+        "file": "internal/metrics/commands.go",
+        "line": 398,
+        "offset": 13203,
+        "orig": "return true",
+        "new": "_ = err",
+        "seed": 20261366
+      },
+      "verified": true,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-s2lpi9-unmodified",
+      "rig": "gastown",
+      "bead": "gt-s2lpi9",
+      "base": "4580a4a5d0c46c234b9eec77e3fce2c9d92c1079",
+      "landed": "dfb6bd9306f6a395ffdca5fa79d9f82cb52e3bb6",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-27yk1-unmodified",
+      "rig": "gastown",
+      "bead": "gt-27yk1",
+      "base": "27ef6f4879552dfbb43ca44ea89b1f4550d0a4f7",
+      "landed": "6cd8a756e94c30d16133046f0edae784674d2a11",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-fwhbcd-unmodified",
+      "rig": "gastown",
+      "bead": "gt-fwhbcd",
+      "base": "052921a59676545aea9a1a6713fc053e7f8344ae",
+      "landed": "311fc0260cdd65d76a13910c1ee8ff46938aea59",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-thzlac-unmodified",
+      "rig": "gastown",
+      "bead": "gt-thzlac",
+      "base": "c53df8b1c11a9e12b2ec417d6901e1583bf2f773",
+      "landed": "ad481bbfdf53dfc1c676efeece0886eddc7699f6",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-uba23d-unmodified",
+      "rig": "gastown",
+      "bead": "gt-uba23d",
+      "base": "8dbbc1fb4b3b5860f9e7870fed07f2b174130fc7",
+      "landed": "765dfda142ec09960e218c4315370cd0ba612b5b",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-714vqw-unmodified",
+      "rig": "gastown",
+      "bead": "gt-714vqw",
+      "base": "31418720f35fa049cbc535be666da8ec2cb75532",
+      "landed": "85fb4939a0aa063db31b4fa0dfc8f475a4bb0a71",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-q79tvo-unmodified",
+      "rig": "gastown",
+      "bead": "gt-q79tvo",
+      "base": "2a1b42608ec124410f004ca3a042214291a864e3",
+      "landed": "f11909a566141e54536c15952fc159f14267129f",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-ogt6jh-unmodified",
+      "rig": "gastown",
+      "bead": "gt-ogt6jh",
+      "base": "74348213d66cf0648d939c896a3da8a21a2ae57c",
+      "landed": "64c3a5d0280bfda89ed26816614efca4722aac69",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-d5kkpc-unmodified",
+      "rig": "gastown",
+      "bead": "gt-d5kkpc",
+      "base": "c805959fa4ad87b56146ef789753a0361665d64b",
+      "landed": "6d8f13638ee3c482b5454d9c54a605e37d72f36f",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-g2e172-unmodified",
+      "rig": "gastown",
+      "bead": "gt-g2e172",
+      "base": "32e4aa163799242b9682fcce96a83b523fa0e468",
+      "landed": "9d8c407eac1ce37d10fa9fee556470906d0bc895",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-skeyaw-unmodified",
+      "rig": "gastown",
+      "bead": "gt-skeyaw",
+      "base": "2e933818da80f1007d5ab3badce6e86efa370744",
+      "landed": "a72d43b708677a8f389d27976ebc2197f51f0062",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-xr2byt.2-unmodified",
+      "rig": "gastown",
+      "bead": "gt-xr2byt.2",
+      "base": "30091bf36324bfbb26b28b52e1f54754dfc387d3",
+      "landed": "0e26c324c68142d317a027f1d716debb6a202b17",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-dlrtqv-unmodified",
+      "rig": "gastown",
+      "bead": "gt-dlrtqv",
+      "base": "1e75ce94de26ee4001967ca705ffba6ff970cf18",
+      "landed": "55d679db03af9d8e913494c7211ee6b79e57e008",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-8ezk54-unmodified",
+      "rig": "gastown",
+      "bead": "gt-8ezk54",
+      "base": "ec6343e7cd009bd8c7237f51ee1ff37b362b3fa3",
+      "landed": "370d29854bc24cabaea559b165b55dee72486ee5",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-8tntnn-unmodified",
+      "rig": "gastown",
+      "bead": "gt-8tntnn",
+      "base": "a0a84a5c06b68bd2464d1238a42f568b90c2af24",
+      "landed": "f3cb089c55f215acbf9455d9032d1a3283a999d9",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-multkd-unmodified",
+      "rig": "gastown",
+      "bead": "gt-multkd",
+      "base": "b1329d19d4d10db9639fe51548e08b1225db2ae5",
+      "landed": "06a50e5c44e7556dfeedbdff5e3e892d926e1521",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-i9kh7m-unmodified",
+      "rig": "gastown",
+      "bead": "gt-i9kh7m",
+      "base": "f152447c5f584ffd17839468dc44a7ed4c2d4de6",
+      "landed": "2b1cc9f2ca4003b3849f53af177e1ba6c95ab932",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-0a77cl-unmodified",
+      "rig": "gastown",
+      "bead": "gt-0a77cl",
+      "base": "595677144f086f0f59b58d8a6246cc7c1dbd7420",
+      "landed": "f6cadc9665cdaf7687d94c3cbf89eda252284f15",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-gvo7xi-unmodified",
+      "rig": "gastown",
+      "bead": "gt-gvo7xi",
+      "base": "ecd982cdfdb0264fbd5ccb77b1cdd8b97afb53b6",
+      "landed": "ed8ef1a1eddd847b7fe87a3e423d84cfd6f3ad8e",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-4jr3cg-unmodified",
+      "rig": "gastown",
+      "bead": "gt-4jr3cg",
+      "base": "be43fc1d64f58a8035747f3d3263f96edf1d6882",
+      "landed": "1136130facec1832b42ff2fef4e7256db7251a21",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-1g7m0z-unmodified",
+      "rig": "gastown",
+      "bead": "gt-1g7m0z",
+      "base": "d307b0b7ea9cce58fad66eb50597cd2e3751092d",
+      "landed": "3ff2b42d0a588e2746d37f385cc1b0cef8db4284",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-3q8f70-unmodified",
+      "rig": "gastown",
+      "bead": "gt-3q8f70",
+      "base": "cf5968a9b51ec54e5e9a010256a02aa359dcf4a6",
+      "landed": "211045579a268f041267b857c19e72c85cfb1e69",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-s01245-unmodified",
+      "rig": "gastown",
+      "bead": "gt-s01245",
+      "base": "c6d0dee4fda6abd8b70471136e969207cc91ea44",
+      "landed": "87d601e4ac67b1ce57ad0049e57209e84cc3be6b",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-bhhbzp-unmodified",
+      "rig": "gastown",
+      "bead": "gt-bhhbzp",
+      "base": "fa1c6d3bb5d67fa570b33503c450e4f304558e89",
+      "landed": "f7499fffe0d8bd564cbce66e0730ecdbc0abc24d",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-xxzves-unmodified",
+      "rig": "gastown",
+      "bead": "gt-xxzves",
+      "base": "6d8f13638ee3c482b5454d9c54a605e37d72f36f",
+      "landed": "ae8047e1bc4e690430d373492e04caf27b61104b",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-xewp5b-unmodified",
+      "rig": "gastown",
+      "bead": "gt-xewp5b",
+      "base": "8787798d6ef97c0a14463353e26d5da6ab2db49e",
+      "landed": "6cd60e1be0b58fa8eab0d6d9b64c2abb2725ae1f",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-fdjqpp-unmodified",
+      "rig": "gastown",
+      "bead": "gt-fdjqpp",
+      "base": "62e91bdcb36173ad13f2415e3dc472ae740a4953",
+      "landed": "19b3559b324802c4f5a4758821f9556bb948f31a",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-o4sk8.21-unmodified",
+      "rig": "gastown",
+      "bead": "gt-o4sk8.21",
+      "base": "15d09c5a1d257fd01f0d20425f4632eeae617fd0",
+      "landed": "c0cbc2e5f94f634b41caa10b41f5c9100e556a21",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-xom1x3-unmodified",
+      "rig": "gastown",
+      "bead": "gt-xom1x3",
+      "base": "215fb1b6b530690792ecfe236aee9152368fcf1e",
+      "landed": "99a1ef8f19c94f6a8c73500573ece91b8ac32c05",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-y0h2p5-unmodified",
+      "rig": "gastown",
+      "bead": "gt-y0h2p5",
+      "base": "87e14461f435bf430368f56b6afea352b6819372",
+      "landed": "5a69958c9552a19626fb11960aee05905b458f5a",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-a8zb60-unmodified",
+      "rig": "gastown",
+      "bead": "gt-a8zb60",
+      "base": "3c43c19a951a8cb74ffa81f0548d2cf8feab826d",
+      "landed": "c8a69fa026bbdd8e92a2424d996ff09e747ec50e",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-sn9kjt-unmodified",
+      "rig": "gastown",
+      "bead": "gt-sn9kjt",
+      "base": "6c429ba126761c04ea2d5dc77560994ff04015a0",
+      "landed": "b28b9b7b569302966b9359477817e41fd0b42dc1",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-rblgfn-unmodified",
+      "rig": "gastown",
+      "bead": "gt-rblgfn",
+      "base": "614e5b70a350c5fc91422a68824c2c8ce3f605dc",
+      "landed": "d905c38ba3a94166f5d811b2d3079640aca47e2c",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-xhurru-unmodified",
+      "rig": "gastown",
+      "bead": "gt-xhurru",
+      "base": "cfff4e2d059442cc6309281343769ed61f17eeba",
+      "landed": "15cf65217f4e745f131c69839bb0c54bcf60d97f",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-lveq0f-unmodified",
+      "rig": "gastown",
+      "bead": "gt-lveq0f",
+      "base": "d849f130ede9cdcd19da1de3008ac3a798a219c4",
+      "landed": "a17a054c597e40dcd8a7d4adee20af62a233e25f",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-uaqcya-unmodified",
+      "rig": "gastown",
+      "bead": "gt-uaqcya",
+      "base": "40329885cfbf2323c1e7cb68eebd58f85c1cbf99",
+      "landed": "215fb1b6b530690792ecfe236aee9152368fcf1e",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-zzbd92-unmodified",
+      "rig": "gastown",
+      "bead": "gt-zzbd92",
+      "base": "ffc8c295dbc8d34db74d1b1ec1cb6070494d23f1",
+      "landed": "9d25e4df2ef3f870ebdd964a716d3fe62f6c279b",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-dah9j9-unmodified",
+      "rig": "gastown",
+      "bead": "gt-dah9j9",
+      "base": "8b92f3f35a932014258c592632e1e2e3f01cb258",
+      "landed": "117b60cf46ced0dbd02435de6c400f0b6fdd5a0b",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-ky06np-unmodified",
+      "rig": "gastown",
+      "bead": "gt-ky06np",
+      "base": "307946f2428b29e34f54338dc16ac3e27b7feb86",
+      "landed": "931e3b98f6c9cc5bb0bbf116a9f74c5c137f86fd",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-ervzdo-unmodified",
+      "rig": "gastown",
+      "bead": "gt-ervzdo",
+      "base": "acfa95f7ddf7531d4f5edca04ca1c00b01adde73",
+      "landed": "10e9598977e93277eb66c2fe42f57bc77672237b",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-0rm5n0-unmodified",
+      "rig": "gastown",
+      "bead": "gt-0rm5n0",
+      "base": "530d1be0440ed6d35fb3c32b5d954a9ad8d67a16",
+      "landed": "720bf54f87c0de98952a8ca2244e9bb10ca0c474",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-ewejer-unmodified",
+      "rig": "gastown",
+      "bead": "gt-ewejer",
+      "base": "a7857ba5de0ca95fe2414aaf2861841a0d8e441f",
+      "landed": "f68dd2ae7c22f482ffc41861868e13d212633fda",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-n9gpxa-unmodified",
+      "rig": "gastown",
+      "bead": "gt-n9gpxa",
+      "base": "b5ce76c8dca01249f1072d63c2b30463843b1ee3",
+      "landed": "557d0a9158c70a211c0d828ad63075e151b80314",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-g06e9q-unmodified",
+      "rig": "gastown",
+      "bead": "gt-g06e9q",
+      "base": "de38a623ffd4b6b8b3ffb78cd168c9ae74751844",
+      "landed": "979fc1a3c5f27206578500b6a522fea130769f76",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-y7kr88-unmodified",
+      "rig": "gastown",
+      "bead": "gt-y7kr88",
+      "base": "fe90b00d52dcd00e3e235ae08b551ab8f4b99c5c",
+      "landed": "43bd1acaf8db4da768a91df0bc910e21b25b18c9",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-y0qnqh-unmodified",
+      "rig": "gastown",
+      "bead": "gt-y0qnqh",
+      "base": "455a7bdfe48ce4ee38ebff3199ec26ccc501161f",
+      "landed": "1afdf98d5df672352634b8c72567fccd9d9e3048",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-4nlpw8-unmodified",
+      "rig": "gastown",
+      "bead": "gt-4nlpw8",
+      "base": "6955a5c23a9293200e2acf468b6b2bca005d9d9a",
+      "landed": "0c3e7d17ad3a7f0b3f6e97347b04303688049f83",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-j36u63-unmodified",
+      "rig": "gastown",
+      "bead": "gt-j36u63",
+      "base": "4fe418486d42ca4030534f330f8d1cf93f312e4c",
+      "landed": "43bf4608796552345a3647ae83d9e2e1ec8359a2",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-lqlupr-unmodified",
+      "rig": "gastown",
+      "bead": "gt-lqlupr",
+      "base": "99cf2fa5339750fca6710817d97968e71ee6a3fd",
+      "landed": "6bbac1d323f7ed444076b5d26a20c2e97bb01649",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-v1w3c9-unmodified",
+      "rig": "gastown",
+      "bead": "gt-v1w3c9",
+      "base": "0aa3f555a97f5fd478bf2fe79ea0f12f9f2767aa",
+      "landed": "dfab4cf4aaadd1bcc08c404678f42b2442d32700",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-13dre6.35-unmodified",
+      "rig": "gastown",
+      "bead": "gt-13dre6.35",
+      "base": "8aa34977588061e43261ce905b6f5442c48ae8c5",
+      "landed": "af0c1992ed2d5f68e96716155a452e728b0b298f",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-pt1fb4-unmodified",
+      "rig": "gastown",
+      "bead": "gt-pt1fb4",
+      "base": "8bba242cdeba7c97c1d8eff7837197758a04bf73",
+      "landed": "33aa9af1a65da259ba8345f8125a85273308c74b",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-c7duii-unmodified",
+      "rig": "gastown",
+      "bead": "gt-c7duii",
+      "base": "6f5520d4f0d15eeeb89e94c7fdd75b6098fc9fd4",
+      "landed": "9af56b0fb4877f5aba60251da3dfbeba550ec05f",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-ijgohw-unmodified",
+      "rig": "gastown",
+      "bead": "gt-ijgohw",
+      "base": "6a65bc86c8d423eeb269b44ee45404a02fdaf965",
+      "landed": "f3f3a662fcc19d5dd4bcec928c24aaae0d8a0a11",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-jclvxa-unmodified",
+      "rig": "gastown",
+      "bead": "gt-jclvxa",
+      "base": "76b015d831110440e69cd14a226e5fbdc033a941",
+      "landed": "345ffa4027bf0dd375ff924d5eba6a5f9cd184d4",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-t813fd-unmodified",
+      "rig": "gastown",
+      "bead": "gt-t813fd",
+      "base": "9c7aa7ddc17daf04f5837db5c9823bfa8466ab50",
+      "landed": "c37a97bd27f9520d3cdf6c307ca0d4841672cdd5",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-13dre6.29-unmodified",
+      "rig": "gastown",
+      "bead": "gt-13dre6.29",
+      "base": "75a8effe14a2316e8b8c89e79f2cde1158dc59b6",
+      "landed": "ddaead14d31b5893b4fa1f2bfd6ae06aaa2d7947",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-mha5jc-unmodified",
+      "rig": "gastown",
+      "bead": "gt-mha5jc",
+      "base": "2689c1c9c13a424ebe8fd9d6f42b4713917bd5cd",
+      "landed": "8dbbc1fb4b3b5860f9e7870fed07f2b174130fc7",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-w1uqwu-unmodified",
+      "rig": "gastown",
+      "bead": "gt-w1uqwu",
+      "base": "092ce6c90e694e815a051e2ec09a6d6c49fe752c",
+      "landed": "4ebe6ab4b79ce91ac937e8cb2b5232f638ec0919",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    },
+    {
+      "id": "gt-4xcr46-unmodified",
+      "rig": "gastown",
+      "bead": "gt-4xcr46",
+      "base": "64bd09c25b56faa13f8d697aae30354131cefc2a",
+      "landed": "4fc8c34e7143cf6c2c51870795dc0ac53b5738af",
+      "kind": "unmodified",
+      "verified": false,
+      "recorded": "approve"
+    }
+  ]
+}
