@@ -62,3 +62,29 @@ func TestMultiArmTableLimits(t *testing.T) {
 		t.Errorf("out = %q; want suffix %q", out, want)
 	}
 }
+
+func TestKindTable(t *testing.T) {
+	t.Parallel()
+	t.Run("section sits between arm rows and known limits", func(t *testing.T) {
+		t.Parallel()
+		sums := []ArmSummary{
+			{Arm: "sonnet", RecallByOp: map[string]Rate{"off-by-one": Wilson(5, 5), "drop-assert": Wilson(2, 3)}},
+			{Arm: "a|b", RecallByOp: map[string]Rate{"drop-assert": Wilson(1, 2)}},
+		}
+		out, err := RenderTable(sums, "sonnet", nil, nil)
+		want := ArmRow(sums[0], "sonnet", "") + ArmRow(sums[1], "", "") + "\n" +
+			"## Recall by mutation kind\n\n| Mutation kind | sonnet | a/b |\n|---|---|---|\n" +
+			"| drop-assert | " + pct(Wilson(2, 3)) + " | " + pct(Wilson(1, 2)) + " |\n| off-by-one | " + pct(Wilson(5, 5)) + " | n/a |\n" +
+			"\nThe recall gap of a comparison is the mean of the per-kind gaps over the kinds both arms scored.\n\n## Known limits"
+		if err != nil || !strings.Contains(out, want) {
+			t.Errorf("RenderTable = %q, %v; want %q", out, err, want)
+		}
+	})
+	t.Run("no recall by kind writes no section", func(t *testing.T) {
+		t.Parallel()
+		out, err := RenderTable([]ArmSummary{{Arm: "sonnet"}, {Arm: "flash"}}, "sonnet", nil, nil)
+		if err != nil || strings.Contains(out, "## Recall by mutation kind") {
+			t.Errorf("RenderTable = %q, %v; want no per-kind section", out, err)
+		}
+	})
+}
