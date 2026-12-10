@@ -377,6 +377,39 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+// TestDecideTimeoutRate: a candidate that times out on more than the bar's rate
+// is Stay before any other check, and the baseline's timeouts are never judged.
+func TestDecideTimeoutRate(t *testing.T) {
+	t.Parallel()
+	bar := DefaultBar()
+	bar.MaxTimeoutRate = 0.05
+	timeouts := func(a ArmSummary, k, n int) ArmSummary {
+		a.TimeoutRate = Wilson(k, n)
+		return a
+	}
+	base := arm(8, 10, 1, 20)
+	tests := []struct {
+		name          string
+		sonnet, flash ArmSummary
+		want          Recommendation
+	}{
+		{"over the bar", base, timeouts(arm(8, 10, 1, 20), 3, 11), Stay},
+		{"exactly at the bar", base, timeouts(arm(8, 10, 1, 20), 1, 20), Recommended},
+		{"past the bar", base, timeouts(arm(8, 10, 1, 20), 2, 20), Stay},
+		{"no timeout data is judged as before", base, arm(8, 10, 1, 20), Recommended},
+		{"timeouts refuse before the no-unmodified check", base, timeouts(arm(8, 10, 0, 0), 3, 10), Stay},
+		{"baseline timeouts do not change the verdict", timeouts(arm(8, 10, 1, 20), 3, 10), arm(8, 10, 1, 20), Recommended},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := Decide(tc.sonnet, tc.flash, bar); got != tc.want {
+				t.Errorf("Decide = %q want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // macroArm splits strict recall across kinds, with a false-reject rate.
 func macroArm(ops map[string]Rate, frK, frN int) ArmSummary {
 	return ArmSummary{RecallByOp: ops, FalseReject: Wilson(frK, frN)}
