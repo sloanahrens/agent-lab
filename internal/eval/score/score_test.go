@@ -61,6 +61,10 @@ func fail(id, arm string) results.Result {
 	return results.Result{CaseID: id, Arm: arm, Status: results.StatusError, Err: "timeout"}
 }
 
+func timedOut(id, arm string) results.Result {
+	return results.Result{CaseID: id, Arm: arm, Status: results.StatusError, Err: "om exit 2:  deadline exceeded"}
+}
+
 func find(p string, l int) results.Finding {
 	return results.Finding{ID: "f", Severity: "high", Path: p, Line: l, Title: "t"}
 }
@@ -189,6 +193,38 @@ func TestErrorsExcludedFromDenominators(t *testing.T) {
 	a := one(t, cases, rs, 3)
 	if a.RecallStrict.N != 1 || a.RecallLoose.N != 1 || a.Errors != 1 || a.Seeded != 1 {
 		t.Fatalf("got %+v", a)
+	}
+}
+
+func TestTimeoutsAreNoVerdict(t *testing.T) {
+	t.Parallel()
+	cases := []corpus.Case{
+		seeded("s1", "a.go", 1), seeded("s2", "a.go", 1), seeded("s3", "a.go", 1),
+		unmod("u1", "approve"), unmod("u2", "approve"),
+	}
+	hit, miss := ok("s1", "t", "request_changes", 1, find("a.go", 1)), ok("s2", "t", "approve", 1)
+	tests := []struct {
+		name                                                 string
+		rs                                                   []results.Result
+		timeouts, errors, rateK, rateN, recallN, frN, agreeN int
+	}{
+		{"timeouts are no verdict", []results.Result{hit, miss, timedOut("s3", "t"), timedOut("u1", "t")}, 2, 2, 2, 4, 2, 0, 0},
+		{"timed-out unmodified case beside an ok one", []results.Result{hit, miss, timedOut("u1", "t"), ok("u2", "t", "approve", 1)}, 1, 1, 1, 4, 2, 1, 1},
+		{"non-timeout error is in the rate denominator only", []results.Result{hit, fail("s2", "t"), ok("u1", "t", "approve", 1)}, 0, 1, 0, 3, 1, 1, 1},
+		{"missing case is in neither", []results.Result{hit, timedOut("s2", "t"), ok("u1", "t", "approve", 1)}, 1, 1, 1, 3, 1, 1, 1},
+		{"no timeouts", []results.Result{hit, ok("u1", "t", "approve", 1)}, 0, 0, 0, 2, 1, 1, 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := one(t, cases, tc.rs, 3)
+			if want := Wilson(tc.rateK, tc.rateN); a.Timeouts != tc.timeouts || a.Errors != tc.errors || a.TimeoutRate != want {
+				t.Errorf("Timeouts, Errors, TimeoutRate = %d, %d, %+v; want %d, %d, %+v", a.Timeouts, a.Errors, a.TimeoutRate, tc.timeouts, tc.errors, want)
+			}
+			if a.RecallStrict.N != tc.recallN || a.FalseReject.N != tc.frN || a.Agreement.N != tc.agreeN {
+				t.Errorf("RecallStrict.N, FalseReject.N, Agreement.N = %d, %d, %d; want %d, %d, %d", a.RecallStrict.N, a.FalseReject.N, a.Agreement.N, tc.recallN, tc.frN, tc.agreeN)
+			}
+		})
 	}
 }
 
