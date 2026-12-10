@@ -37,8 +37,20 @@ a different benchmark. Its 60 seeded cases are mostly drop-assert (45 of 60, wit
 kinds both arms scored, it takes the baseline's recall minus the arm's for each
 kind and averages those gaps, so the 45 drop-assert cases do not decide alone.
 Pooled recall is shown for reference, not as the bar. The report's per-kind
-table, headed `## Recall by mutation kind`, shows each kind, and the
-false-reject gap is pooled over all unmodified cases.
+table, headed `## Recall by mutation kind`, shows each kind. The false-reject
+gap is pooled over the ordinary unmodified cases. The chain halves (unmodified
+cases whose landing is the first half of a split chain, so a missing caller is
+by design, marked `chain_half` in the manifest) are scored apart in
+`Chain-half rejects`, and a `request_changes` on one is a chain-awareness miss,
+not an invented claim.
+
+A review that ended at the arm's deadline (`om exit 2: deadline exceeded` in its
+stored result) is a timeout: it is no verdict and never an approve or a reject.
+The report shows each arm's `Timed out` rate beside its recall and false-reject.
+`Decide` rules an arm out (`stay`) when its timeout rate passes
+`bar.max_timeout_rate` in `config/eval.json`, 5%, checked before recall and
+false-reject. The 5% was set with the live om stage's 808 landings in view, none
+of which timed out.
 
 Besides its per-case results, a results date directory holds `run.json` (each
 arm's model, backend command, harness commit and om version) and `costs.json`
