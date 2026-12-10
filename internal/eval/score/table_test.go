@@ -57,7 +57,9 @@ func TestMultiArmTableLimits(t *testing.T) {
 		"- Mutants are synthetic and may not resemble real defects.\n" +
 		"- Unmodified diffs are not known-clean, so false-reject can overstate real false rejects.\n" +
 		"- Agreement favours the production reviewer, whose verdicts are the recorded ones.\n" +
-		"- Cost is a provider balance difference entered by hand; arms with no entry show n/a.\n"
+		"- Cost is a provider balance difference entered by hand; arms with no entry show n/a.\n" +
+		"- A review that timed out (the arm's deadline) has no verdict: it is in no recall, false-reject or agreement rate, so an arm's rates describe the cases it finished; read Timed out beside them.\n" +
+		"- False-reject counts the ordinary unmodified cases; a landing marked as the first half of a split chain, whose missing caller is by design, is scored in Chain-half rejects instead.\n"
 	if !strings.HasSuffix(out, want) {
 		t.Errorf("out = %q; want suffix %q", out, want)
 	}

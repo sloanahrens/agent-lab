@@ -53,6 +53,8 @@ func RenderTable(sums []ArmSummary, baseline string, cmp []Comparison, costCells
 	b.WriteString("- Unmodified diffs are not known-clean, so false-reject can overstate real false rejects.\n")
 	b.WriteString("- Agreement favours the production reviewer, whose verdicts are the recorded ones.\n")
 	b.WriteString("- Cost is a provider balance difference entered by hand; arms with no entry show n/a.\n")
+	b.WriteString("- A review that timed out (the arm's deadline) has no verdict: it is in no recall, false-reject or agreement rate, so an arm's rates describe the cases it finished; read Timed out beside them.\n")
+	b.WriteString("- False-reject counts the ordinary unmodified cases; a landing marked as the first half of a split chain, whose missing caller is by design, is scored in Chain-half rejects instead.\n")
 	return b.String(), nil
 }
 
