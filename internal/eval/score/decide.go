@@ -1,7 +1,8 @@
 package score
 
-// Bar is the decision threshold, as fractions. The candidate is recommended
-// when it is within RecallMargin of the baseline's strict recall and within
+// Bar is the decision threshold, as fractions. Recall is the macro average
+// over the mutation kinds both arms scored. The candidate is recommended when
+// it is within RecallMargin of the baseline's recall and within
 // FalseRejectMargin of its false-reject rate; it is ruled out when it falls
 // behind by more than StayRecallGap or StayFalseRejectGap.
 type Bar struct {
@@ -29,15 +30,18 @@ const (
 // epsilon absorbs float error so a gap of exactly 10 points counts as 10.
 const epsilon = 1e-9
 
-// Decide compares the baseline (sonnet) with the candidate (flash). An arm
-// with no scored seeded or unmodified cases makes the result Inconclusive.
+// Decide compares the baseline (sonnet) with the candidate (flash) by the
+// macro average of strict recall over the mutation kinds both arms scored. An
+// arm with no scored unmodified case, or no mutation kind in common with the
+// other, makes the result Inconclusive.
 func Decide(sonnet, flash ArmSummary, bar Bar) Recommendation {
-	for _, a := range []ArmSummary{sonnet, flash} {
-		if a.RecallStrict.N == 0 || a.FalseReject.N == 0 {
-			return Inconclusive
-		}
+	if sonnet.FalseReject.N == 0 || flash.FalseReject.N == 0 {
+		return Inconclusive
 	}
-	recallGap := sonnet.RecallStrict.P - flash.RecallStrict.P
+	recallGap, ok := macroRecallGap(sonnet, flash)
+	if !ok {
+		return Inconclusive
+	}
 	frGap := flash.FalseReject.P - sonnet.FalseReject.P
 	if recallGap > bar.StayRecallGap+epsilon || frGap > bar.StayFalseRejectGap+epsilon {
 		return Stay
@@ -46,4 +50,22 @@ func Decide(sonnet, flash ArmSummary, bar Bar) Recommendation {
 		return Recommended
 	}
 	return Inconclusive
+}
+
+// macroRecallGap is the mean of base.P minus arm.P over the operations both
+// arms scored with a nonzero N. ok is false when no operation is common.
+func macroRecallGap(base, arm ArmSummary) (gap float64, ok bool) {
+	sum, n := 0.0, 0
+	for op, b := range base.RecallByOp {
+		a, common := arm.RecallByOp[op]
+		if !common || b.N == 0 || a.N == 0 {
+			continue
+		}
+		sum += b.P - a.P
+		n++
+	}
+	if n == 0 {
+		return 0, false
+	}
+	return sum / float64(n), true
 }

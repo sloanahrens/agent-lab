@@ -308,3 +308,37 @@ func TestDecide(t *testing.T) {
 		}
 	}
 }
+
+// macroArm splits strict recall across kinds, with a false-reject rate.
+func macroArm(ops map[string]Rate, frK, frN int) ArmSummary {
+	return ArmSummary{RecallByOp: ops, FalseReject: Wilson(frK, frN)}
+}
+
+func TestDecideMacro(t *testing.T) {
+	t.Parallel()
+	bar := DefaultBar()
+	two := func(drop, off Rate) map[string]Rate {
+		return map[string]Rate{"drop-assert": drop, "off-by-one": off}
+	}
+	base := macroArm(two(Wilson(90, 100), Wilson(5, 5)), 0, 10)
+	tests := []struct {
+		name string
+		cand ArmSummary
+		want Recommendation
+	}{
+		{"pooled recommends but the macro gap stays", macroArm(two(Wilson(90, 100), Wilson(2, 5)), 0, 10), Stay},
+		{"every shared kind within the margin", macroArm(two(Wilson(85, 100), Wilson(5, 5)), 0, 10), Recommended},
+		{"a kind one arm did not score is ignored", macroArm(map[string]Rate{"drop-assert": Wilson(90, 100)}, 0, 10), Recommended},
+		{"a shared kind with no count is ignored", macroArm(two(Wilson(90, 100), Wilson(1, 0)), 0, 10), Recommended},
+		{"no kind in common", macroArm(map[string]Rate{"drop-err-check": Wilson(2, 5)}, 0, 10), Inconclusive},
+		{"candidate has no unmodified case", macroArm(two(Wilson(90, 100), Wilson(5, 5)), 0, 0), Inconclusive},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := Decide(base, tc.cand, bar); got != tc.want {
+				t.Errorf("Decide = %q want %q", got, tc.want)
+			}
+		})
+	}
+}
