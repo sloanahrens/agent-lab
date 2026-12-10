@@ -169,12 +169,12 @@ func TestReviewTimeoutAndExecError(t *testing.T) {
 		return execx.Output{}, fmt.Errorf("execx: om: %w", context.DeadlineExceeded)
 	}}
 	r, err := Review(context.Background(), f, testCase, testArm, t.TempDir(), opts(t))
-	if err != nil || r.Status != results.StatusError || !strings.Contains(r.Err, "timed out") {
+	if err != nil || r.Status != results.StatusError || !strings.Contains(r.Err, "timed out") || !results.IsTimeout(r) {
 		t.Fatalf("timeout: %+v %v", r, err)
 	}
 	f = &execx.Fake{Handler: func(execx.Call) (execx.Output, error) { return execx.Output{}, errors.New("boom") }}
 	r, err = Review(context.Background(), f, testCase, testArm, t.TempDir(), opts(t))
-	if err != nil || r.Status != results.StatusError || !strings.Contains(r.Err, "boom") {
+	if err != nil || r.Status != results.StatusError || !strings.Contains(r.Err, "boom") || results.IsTimeout(r) {
 		t.Fatalf("exec error: %+v %v", r, err)
 	}
 }
