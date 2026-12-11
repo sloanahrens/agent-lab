@@ -15,7 +15,7 @@
   "om_threshold": 0.6,
   "om_timeout_sec": 300,
   "verify_timeout_sec": 600,
-  "verify_cmd": ["sh","-ec","if [ $(du -sk \"$GOCACHE\" | cut -f1) -gt 62914560 ]; then go clean -cache; fi; c=$(git log --first-parent -1 --invert-grep --grep=\"^eval: seeded defect$\" --format=%H); git update-ref refs/remotes/origin/main \"$c^1\"; make gate-test >/work/verify-last.out 2>&1 && exit 0; rc=$?; grep -a -E \"FAIL|panic:\" /work/verify-last.out | head -40 >&2; tail -40 /work/verify-last.out >&2; exit $rc"],
+  "verify_cmd": ["sh","-ec","if [ $(du -sk \"$GOCACHE\" | cut -f1) -gt 62914560 ]; then go clean -cache; fi; c=$(git log --first-parent -1 --invert-grep --grep=\"^eval: seeded defect$\" --format=%H); git update-ref refs/remotes/origin/main \"$c^1\"; make gate-test >/work/verify-last.out 2>&1 && exit 0; rc=$?; if grep -a -q \"signal: killed\" /work/verify-last.out; then rc=137; fi; grep -a -E \"FAIL|panic:\" /work/verify-last.out | head -40 >&2; tail -40 /work/verify-last.out >&2; exit $rc"],
   "seeded": 60,
   "spare": 400,
   "max_per_op": 45,
