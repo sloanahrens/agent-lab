@@ -38,7 +38,7 @@ func TestShippedConfigLoads(t *testing.T) {
 	}
 	// The shipped verify_cmd is the one the frozen om-review corpus was built
 	// with (al-jb5): a shell wrapper around make gate-test.
-	if v := c.VerifyCmd; len(v) != 3 || !reflect.DeepEqual(v[:2], []string{"sh", "-ec"}) || !strings.Contains(v[2], "make gate-test") {
+	if v := c.VerifyCmd; len(v) != 3 || !reflect.DeepEqual(v[:2], []string{"sh", "-ec"}) || !strings.Contains(v[2], "make gate-test") || !strings.Contains(v[2], "signal: killed") || !strings.Contains(v[2], "rc=137") {
 		t.Fatalf("verify_cmd = %v", c.VerifyCmd)
 	}
 	if c.Seed != 20261202 || c.Seeded != 60 || c.OmDepth != "standard" {
