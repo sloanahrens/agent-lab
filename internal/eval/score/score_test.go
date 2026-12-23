@@ -92,6 +92,7 @@ func TestStrictVsLooseAndTolerance(t *testing.T) {
 		seeded("past", "a/b.go", 10),
 		seeded("pathonly", "a/b.go", 10),
 		seeded("noline", "a/b.go", 10),
+		seeded("noline-near", "a/b.go", 2),
 		seeded("wrongfile", "a/b.go", 10),
 		seeded("norm", "a/b.go", 10),
 	}
@@ -101,19 +102,20 @@ func TestStrictVsLooseAndTolerance(t *testing.T) {
 		ok("past", "s", "request_changes", 1, find("a/b.go", 14)),
 		ok("pathonly", "s", "request_changes", 1, find("a/b.go", 90)),
 		ok("noline", "s", "request_changes", 1, find("a/b.go", 0)),
+		ok("noline-near", "s", "request_changes", 1, find("a/b.go", 0)),
 		ok("wrongfile", "s", "request_changes", 1, find("a/c.go", 10)),
 		ok("norm", "s", "request_changes", 1, find("./a//b.go", 9)),
 	}
 	a := one(t, cases, rs, 3)
-	if a.Seeded != 7 {
+	if a.Seeded != 8 {
 		t.Fatalf("Seeded = %d", a.Seeded)
 	}
 	// strict: hit, edge(3), norm(1) = 3
-	if a.RecallStrict.K != 3 || a.RecallStrict.N != 7 {
+	if a.RecallStrict.K != 3 || a.RecallStrict.N != 8 {
 		t.Fatalf("strict = %+v", a.RecallStrict)
 	}
-	// loose: everything but wrongfile = 6
-	if a.RecallLoose.K != 6 || a.RecallLoose.N != 7 {
+	// loose: everything but wrongfile = 7
+	if a.RecallLoose.K != 7 || a.RecallLoose.N != 8 {
 		t.Fatalf("loose = %+v", a.RecallLoose)
 	}
 }
