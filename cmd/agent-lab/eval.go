@@ -198,7 +198,7 @@ func evalCorpus(args []string, d evalDeps) error {
 			cfg.Seeded, cfg.Unmodified, *repo, *ledger, *seed, sinceText(*since))
 		fmt.Fprintf(d.Stdout, "Seeded and up to %d spare landings are mutated and verified, at most one `%s` per mutant tried (timeout %s each).\n",
 			spare, strings.Join(cfg.VerifyCmd, " "), cfg.VerifyTimeout())
-		fmt.Fprintln(d.Stdout, "Host only: it checks out scratch worktrees and runs the verify command there with a throwaway HOME.")
+		fmt.Fprintln(d.Stdout, "It checks out scratch worktrees and runs the verify command there with a throwaway HOME. The configured verify command needs a writable /work (verify_cmd writes /work/verify-last.out).")
 		fmt.Fprintf(d.Stdout, "Would write %s. Re-run with --yes to proceed.\n", *out)
 		return errRefused
 	}

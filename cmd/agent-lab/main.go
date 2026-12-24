@@ -36,7 +36,7 @@ func run(args []string, now time.Time) int {
 	}
 	if len(args) < 2 || args[0] != "ledger" || args[1] != "reconcile" {
 		fmt.Fprintln(os.Stderr, "usage: agent-lab ledger reconcile [--config PATH] [--observed-usd N]")
-		fmt.Fprintln(os.Stderr, "       agent-lab eval om-review corpus|run|report [flags]")
+		fmt.Fprintln(os.Stderr, "       agent-lab eval om-review corpus|run|report|jobcheck [flags]")
 		return 2
 	}
 	fs := flag.NewFlagSet("ledger reconcile", flag.ContinueOnError)

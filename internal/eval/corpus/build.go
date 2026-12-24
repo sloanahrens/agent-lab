@@ -2,6 +2,8 @@ package corpus
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
@@ -67,7 +69,7 @@ func Build(ctx context.Context, x execx.Exec, o BuildOptions, rows []LedgerRow) 
 	var decided map[string]ProgressEntry
 	if o.Progress != "" {
 		var err error
-		if decided, err = LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, MinLandedAt: o.MinLandedAt}); err != nil {
+		if decided, err = LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, MinLandedAt: o.MinLandedAt, VerifySHA256: verifySettingsSHA256(o)}); err != nil {
 			return Manifest{}, err
 		}
 	}
@@ -179,7 +181,19 @@ func record(o BuildOptions, l Landing, c *Case, reason string) error {
 	if o.Progress == "" {
 		return nil
 	}
-	return AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, MinLandedAt: o.MinLandedAt, LandedCommit: l.Row.LandedCommit, Bead: l.Row.Bead, Case: c, Reason: reason})
+	return AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, MinLandedAt: o.MinLandedAt, VerifySHA256: verifySettingsSHA256(o), LandedCommit: l.Row.LandedCommit, Bead: l.Row.Bead, Case: c, Reason: reason})
+}
+
+// verifySettingsSHA256 fingerprints the settings that decide a landing's kept
+// mutant: the verify command, skip_ops and max_per_op. A progress file written
+// under other settings is refused rather than reused.
+func verifySettingsSHA256(o BuildOptions) string {
+	ops := make([]string, len(o.SkipOps))
+	for i, op := range o.SkipOps {
+		ops[i] = string(op)
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("cmd=%q skip_ops=%q max_per_op=%d", o.Verify.Cmd, ops, o.MaxPerOp)))
+	return hex.EncodeToString(sum[:])
 }
 
 // keptFor counts per operation the kept cases the progress file holds for the

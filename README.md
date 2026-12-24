@@ -57,5 +57,7 @@ arm's model, backend command, harness commit and om version) and `costs.json`
 (a hand-entered map of arm name to US dollars that `report` turns into cost per
 review).
 
-`corpus` and `run` are host-only and need `--yes`; without it they print their
-plan and exit 2.
+`corpus` and `run` need `--yes`; without it they print their plan and exit 2.
+The configured verify command needs a writable `/work`, since `verify_cmd` in
+`config/eval.json` writes `/work/verify-last.out`; `corpus` runs it in scratch
+worktrees. `run` is host-only.
