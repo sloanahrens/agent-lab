@@ -38,11 +38,20 @@ const epsilon = 1e-9
 // macro average of strict recall over the mutation kinds both arms scored. A
 // candidate whose timeout rate exceeds bar.MaxTimeoutRate is Stay before any
 // other check; a candidate with no timeout data is not refused, and the
-// baseline's timeouts are never judged. An arm with no scored unmodified case,
-// or no mutation kind in common with the other, makes the result Inconclusive.
+// baseline's timeouts are never judged. Next, either arm whose non-timeout
+// errors plus missing cases exceed bar.MaxTimeoutRate of its cases makes the
+// result Inconclusive. An arm with no scored unmodified case, or no mutation
+// kind in common with the other, makes the result Inconclusive.
 func Decide(sonnet, flash ArmSummary, bar Bar) Recommendation {
 	if flash.TimeoutRate.N > 0 && flash.TimeoutRate.P > bar.MaxTimeoutRate+epsilon {
 		return Stay
+	}
+	for _, a := range []ArmSummary{sonnet, flash} {
+		unscored := a.Errors - a.Timeouts + a.Missing
+		total := a.Seeded + a.Unmodified + a.Errors + a.Missing
+		if total > 0 && float64(unscored)/float64(total) > bar.MaxTimeoutRate+epsilon {
+			return Inconclusive
+		}
 	}
 	if sonnet.FalseReject.N == 0 || flash.FalseReject.N == 0 {
 		return Inconclusive

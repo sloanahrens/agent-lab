@@ -412,6 +412,42 @@ func TestDecideTimeoutRate(t *testing.T) {
 	}
 }
 
+// TestDecideUnscoredRate: after the timeout rule, either arm with more than
+// the bar's share of non-timeout errors plus missing cases is Inconclusive.
+func TestDecideUnscoredRate(t *testing.T) {
+	t.Parallel()
+	bar := DefaultBar()
+	bar.MaxTimeoutRate = 0.05
+	withCounts := func(a ArmSummary, seeded, unmodified, errs, timeouts, missing int) ArmSummary {
+		a.Seeded, a.Unmodified, a.Errors, a.Timeouts, a.Missing = seeded, unmodified, errs, timeouts, missing
+		return a
+	}
+	base := withCounts(arm(8, 10, 1, 20), 10, 10, 0, 0, 0)
+	cand := withCounts(arm(8, 10, 1, 20), 10, 10, 0, 0, 0)
+	tests := []struct {
+		name          string
+		sonnet, flash ArmSummary
+		want          Recommendation
+	}{
+		{"candidate non-timeout errors above the bar", base, withCounts(arm(8, 10, 1, 20), 10, 8, 2, 0, 0), Inconclusive},
+		{"candidate missing above the bar", base, withCounts(arm(8, 10, 1, 20), 10, 8, 0, 0, 2), Inconclusive},
+		{"baseline non-timeout errors above the bar", withCounts(arm(8, 10, 1, 20), 10, 8, 2, 0, 0), cand, Inconclusive},
+		{"baseline missing above the bar", withCounts(arm(8, 10, 1, 20), 10, 8, 0, 0, 2), cand, Inconclusive},
+		{"candidate at the bar", base, withCounts(arm(8, 10, 1, 20), 10, 9, 1, 0, 0), Recommended},
+		{"baseline timeouts alone are not unscored", withCounts(arm(8, 10, 1, 20), 10, 8, 2, 2, 0), cand, Recommended},
+		{"no count data is judged as before", arm(8, 10, 1, 20), arm(8, 10, 1, 20), Recommended},
+		{"stay at or under the bar stays", base, withCounts(arm(4, 20, 1, 20), 20, 19, 1, 0, 0), Stay},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := Decide(tc.sonnet, tc.flash, bar); got != tc.want {
+				t.Errorf("Decide = %q want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // macroArm splits strict recall across kinds, with a false-reject rate.
 func macroArm(ops map[string]Rate, frK, frN int) ArmSummary {
 	return ArmSummary{RecallByOp: ops, FalseReject: Wilson(frK, frN)}
