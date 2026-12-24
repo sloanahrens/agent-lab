@@ -568,7 +568,7 @@ func TestBuildMaxPerOp(t *testing.T) {
 		o.Seeded, o.Spare, o.MaxPerOp, o.Progress = 3, 3, 1, filepath.Join(t.TempDir(), "p")
 		sel, _ := selectFor(t, newLab(nil), o, capRows())
 		rec := &Case{ID: sel[4].Row.Bead + "-seeded", Rig: o.Rig, Bead: sel[4].Row.Bead, Base: sel[4].Base, Landed: sel[4].Row.LandedCommit, Kind: Seeded, Verified: true, Recorded: "approve", Mutation: &MutationRef{Op: string(mutate.OffByOne), File: labFile, Line: 10, Offset: 107, Orig: "3", New: "4", Seed: o.Seed}}
-		if err := AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, LandedCommit: sel[4].Row.LandedCommit, Bead: sel[4].Row.Bead, Case: rec}); err != nil {
+		if err := AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, VerifySHA256: verifySettingsSHA256(o), LandedCommit: sel[4].Row.LandedCommit, Bead: sel[4].Row.Bead, Case: rec}); err != nil {
 			t.Fatal(err)
 		}
 		var logs []string
@@ -590,7 +590,7 @@ func TestBuildMaxPerOp(t *testing.T) {
 		o.Seeded, o.Spare, o.MaxPerOp, o.Progress = 2, 1, 1, filepath.Join(t.TempDir(), "p")
 		sel, _ := selectFor(t, newLab(nil), o, buildRows())
 		rec := &Case{ID: sel[2].Row.Bead + "-seeded", Rig: o.Rig, Bead: sel[2].Row.Bead, Base: sel[2].Base, Landed: sel[2].Row.LandedCommit, Kind: Seeded, Verified: true, Recorded: "approve", Mutation: &MutationRef{Op: string(mutate.OffByOne), File: labFile, Line: 10, Offset: 107, Orig: "3", New: "4", Seed: o.Seed}}
-		if err := AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, LandedCommit: sel[2].Row.LandedCommit, Bead: sel[2].Row.Bead, Case: rec}); err != nil {
+		if err := AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, VerifySHA256: verifySettingsSHA256(o), LandedCommit: sel[2].Row.LandedCommit, Bead: sel[2].Row.Bead, Case: rec}); err != nil {
 			t.Fatal(err)
 		}
 		srcFor := map[string]string{sel[1].Row.LandedCommit + ":pkg/x.go": "package x\n", sel[1].Row.LandedCommit + ":pkg/x_test.go": "package x\n"}
@@ -614,7 +614,7 @@ func TestBuildMaxPerOp(t *testing.T) {
 		sel, _ := selectFor(t, newLab(nil), o, buildRows())
 		// sel[1] is recorded after the new sel[0]: its op must still cap sel[0].
 		rec := &Case{ID: sel[1].Row.Bead + "-seeded", Rig: o.Rig, Bead: sel[1].Row.Bead, Base: sel[1].Base, Landed: sel[1].Row.LandedCommit, Kind: Seeded, Verified: true, Recorded: "approve", Mutation: &MutationRef{Op: string(mutate.OffByOne), File: labFile, Line: 10, Offset: 107, Orig: "3", New: "4", Seed: o.Seed}}
-		if err := AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, LandedCommit: sel[1].Row.LandedCommit, Bead: sel[1].Row.Bead, Case: rec}); err != nil {
+		if err := AppendProgress(o.Progress, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, VerifySHA256: verifySettingsSHA256(o), LandedCommit: sel[1].Row.LandedCommit, Bead: sel[1].Row.Bead, Case: rec}); err != nil {
 			t.Fatal(err)
 		}
 		srcFor := map[string]string{sel[2].Row.LandedCommit + ":pkg/x_test.go": "package x\n"}
@@ -635,7 +635,7 @@ func TestBuildMaxPerOp(t *testing.T) {
 		if !slices.Contains(logs, skip) {
 			t.Fatalf("logs %q: want the skip line %q", logs, skip)
 		}
-		decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256})
+		decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, VerifySHA256: verifySettingsSHA256(o)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -660,7 +660,7 @@ func TestBuildMaxPerOp(t *testing.T) {
 		if l.verifies[sel[1].Row.Bead+"-base"] != 1 || l.verifies[sel[1].Row.Bead+"-seeded"] != 0 {
 			t.Fatalf("verifies %v: a landing with no candidate still runs its base check and no mutant", l.verifies)
 		}
-		decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256})
+		decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, VerifySHA256: verifySettingsSHA256(o)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -742,7 +742,7 @@ func TestBuildSkipOpsOnTheQuotaPath(t *testing.T) {
 		m.Cases[1].Mutation == nil || m.Cases[1].Mutation.Op != string(mutate.OffByOne) {
 		t.Fatalf("cases %+v: want only off-by-one left after skip_ops", m.Cases[:o.Seeded])
 	}
-	decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256})
+	decided, err := LoadProgress(o.Progress, ProgressKey{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, VerifySHA256: verifySettingsSHA256(o)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -793,7 +793,7 @@ func TestBuildProgressFileErrorAborts(t *testing.T) {
 		{"no decision", func(t *testing.T, o BuildOptions) string {
 			sel, _ := selectFor(t, newLab(nil), o, buildRows())
 			p := filepath.Join(t.TempDir(), "p")
-			if err := AppendProgress(p, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, LandedCommit: sel[0].Row.LandedCommit}); err != nil {
+			if err := AppendProgress(p, ProgressEntry{Rig: o.Rig, Seed: o.Seed, LedgerSHA256: o.LedgerSHA256, VerifySHA256: verifySettingsSHA256(o), LandedCommit: sel[0].Row.LandedCommit}); err != nil {
 				t.Fatal(err)
 			}
 			return p

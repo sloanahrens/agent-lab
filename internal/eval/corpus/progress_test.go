@@ -101,6 +101,32 @@ func TestLoadProgressCutOffFinalLineTruncated(t *testing.T) {
 	}
 }
 
+func TestLoadProgressOtherVerifySettingsIsDifferentRun(t *testing.T) {
+	t.Parallel()
+	const old = `{"rig":"demo","seed":7,"ledger_sha256":"abc","min_landed_at":"2026-01-01T00:00:00Z","landed_commit":"aaa"}`
+	written, err := json.Marshal(ProgressEntry{Rig: "demo", Seed: 7, LedgerSHA256: "abc", MinLandedAt: "2026-01-01T00:00:00Z", LandedCommit: "aaa", VerifySHA256: "1111"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []struct{ name, line string }{
+		{"changed verify settings", string(written)},
+		{"old line without the field", old},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			p := filepath.Join(t.TempDir(), "progress.jsonl")
+			if err := os.WriteFile(p, []byte(r.line+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			want := ProgressKey{Rig: "demo", Seed: 7, LedgerSHA256: "abc", MinLandedAt: "2026-01-01T00:00:00Z", VerifySHA256: "2222"}
+			if _, err := LoadProgress(p, want); err == nil || !strings.Contains(err.Error(), "entry belongs to a different run") {
+				t.Fatalf("want the different-run error, got %v", err)
+			}
+		})
+	}
+}
+
 func TestLoadProgressBadLineErrors(t *testing.T) {
 	t.Parallel()
 	want := ProgressKey{Rig: "demo", Seed: 7, LedgerSHA256: "abc", MinLandedAt: "2026-01-01T00:00:00Z"}

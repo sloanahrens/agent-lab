@@ -17,6 +17,7 @@ type ProgressEntry struct {
 	Seed         int64  `json:"seed"`
 	LedgerSHA256 string `json:"ledger_sha256"`
 	MinLandedAt  string `json:"min_landed_at"`
+	VerifySHA256 string `json:"verify_sha256"`
 	LandedCommit string `json:"landed_commit"`
 	Bead         string `json:"bead"`
 	Case         *Case  `json:"case,omitempty"`
@@ -42,12 +43,14 @@ func AppendProgress(path string, e ProgressEntry) error {
 	return errors.Join(err, f.Close())
 }
 
-// ProgressKey identifies one run's decisions: rig, seed, ledger and cutoff.
+// ProgressKey identifies one run's decisions: rig, seed, ledger, cutoff and the
+// verify settings (verifySettingsSHA256).
 type ProgressKey struct {
 	Rig          string
 	Seed         int64
 	LedgerSHA256 string
 	MinLandedAt  string
+	VerifySHA256 string
 }
 
 // LoadProgress returns the decisions AppendProgress recorded, keyed by landed
@@ -77,7 +80,7 @@ func LoadProgress(path string, want ProgressKey) (map[string]ProgressEntry, erro
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
 			return nil, fmt.Errorf("corpus: progress %s line %d: %w", path, n+1, err)
 		}
-		if e.Rig != want.Rig || e.Seed != want.Seed || e.LedgerSHA256 != want.LedgerSHA256 || e.MinLandedAt != want.MinLandedAt {
+		if e.Rig != want.Rig || e.Seed != want.Seed || e.LedgerSHA256 != want.LedgerSHA256 || e.MinLandedAt != want.MinLandedAt || e.VerifySHA256 != want.VerifySHA256 {
 			return nil, fmt.Errorf("corpus: progress %s line %d: entry belongs to a different run", path, n+1)
 		}
 		out[e.LandedCommit] = e
