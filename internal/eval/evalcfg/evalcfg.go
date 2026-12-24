@@ -61,6 +61,7 @@ type Config struct {
 	OmTimeoutSec     int         `json:"om_timeout_sec"`
 	VerifyTimeoutSec int         `json:"verify_timeout_sec"`
 	VerifyCmd        []string    `json:"verify_cmd"`
+	VerifyLogDir     string      `json:"verify_log_dir"`
 	Seeded           int         `json:"seeded"`
 	MaxPerOp         int         `json:"max_per_op"`
 	Spare            int         `json:"spare"`

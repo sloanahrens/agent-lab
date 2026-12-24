@@ -44,6 +44,9 @@ func TestShippedConfigLoads(t *testing.T) {
 	if c.Seed != 20261202 || c.Seeded != 60 || c.OmDepth != "standard" {
 		t.Fatalf("unexpected values: %+v", c)
 	}
+	if c.VerifyLogDir != "/work" {
+		t.Fatalf("verify_log_dir = %q, want %q", c.VerifyLogDir, "/work")
+	}
 }
 
 func TestScoreBarMatchesDefault(t *testing.T) {

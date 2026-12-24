@@ -58,6 +58,6 @@ arm's model, backend command, harness commit and om version) and `costs.json`
 review).
 
 `corpus` and `run` need `--yes`; without it they print their plan and exit 2.
-The configured verify command needs a writable `/work`, since `verify_cmd` in
-`config/eval.json` writes `/work/verify-last.out`; `corpus` runs it in scratch
-worktrees. `run` is host-only.
+Both are human-approved: `corpus` runs as a cluster Job, where `verify_log_dir`
+(`/work` in `config/eval.json`) is writable for `verify_cmd`; `run` runs on the
+host. `corpus` runs `verify_cmd` in scratch worktrees.
