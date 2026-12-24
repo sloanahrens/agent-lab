@@ -11,7 +11,7 @@ Go library for agentic capabilities around Gas Town. Read `docs/design.md` (the 
 - The cap and key-reading paths are overseer-reviewed: `internal/llm/ledger`, `internal/llm/config`, and the approvals and prices in `config/llm.json`. Keep changes to them minimal and exactly what the bead asks.
 - Never add a secret, key or token to the repo, a fixture or a log line. Do not hardcode a home directory path.
 - Live tests (`-tags live`) are for the host only and never part of the gate.
-- The eval's `corpus` and `run` commands are host-only and human-approved (`--yes`). The gate and polecats never run them, and the eval never edits the model table or any town config.
+- The eval's `corpus` and `run` commands are human-approved (`--yes`): `corpus` runs as a cluster Job and `run` on the host. The gate and polecats never run them, and the eval never edits the model table or any town config.
 
 ## Vocabulary
 

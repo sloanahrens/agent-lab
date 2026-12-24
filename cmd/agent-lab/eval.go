@@ -40,6 +40,7 @@ type evalDeps struct {
 	VerifyX        execx.Exec                   // runs the corpus verify command; nil means X
 	Remove         func(string) error           // removes the corpus progress file; nil means os.Remove
 	ReadFile       func(string) ([]byte, error) // reads a manifest; nil means os.ReadFile
+	ProbeDir       func(string) error           // probes the verify log dir; nil means probeVerifyLogDir
 	Now            func() time.Time
 	Stdout, Stderr io.Writer
 	Getenv         func(string) string
@@ -106,6 +107,24 @@ func (d evalDeps) readFile(path string) ([]byte, error) {
 		return os.ReadFile(path)
 	}
 	return d.ReadFile(path)
+}
+
+func checkVerifyLogDir(dir string, probe func(string) error) error {
+	if dir == "" {
+		return nil
+	}
+	if err := probe(dir); err != nil {
+		return fmt.Errorf("verify_log_dir %s is not writable (%w); corpus runs as a cluster Job", dir, err)
+	}
+	return nil
+}
+
+func probeVerifyLogDir(dir string) error {
+	f, err := os.CreateTemp(dir, ".agent-lab-eval-probe-*")
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Close(), os.Remove(f.Name()))
 }
 
 func (d evalDeps) flags(name string) *flag.FlagSet {
@@ -198,9 +217,19 @@ func evalCorpus(args []string, d evalDeps) error {
 			cfg.Seeded, cfg.Unmodified, *repo, *ledger, *seed, sinceText(*since))
 		fmt.Fprintf(d.Stdout, "Seeded and up to %d spare landings are mutated and verified, at most one `%s` per mutant tried (timeout %s each).\n",
 			spare, strings.Join(cfg.VerifyCmd, " "), cfg.VerifyTimeout())
-		fmt.Fprintln(d.Stdout, "It checks out scratch worktrees and runs the verify command there with a throwaway HOME. The configured verify command needs a writable /work (verify_cmd writes /work/verify-last.out).")
+		fmt.Fprintln(d.Stdout, "It checks out scratch worktrees and runs the verify command there with a throwaway HOME.")
+		if dir := cfg.VerifyLogDir; dir != "" {
+			fmt.Fprintf(d.Stdout, "The configured verify command needs a writable %s (verify_log_dir).\n", dir)
+		}
 		fmt.Fprintf(d.Stdout, "Would write %s. Re-run with --yes to proceed.\n", *out)
 		return errRefused
+	}
+	probe := d.ProbeDir
+	if probe == nil {
+		probe = probeVerifyLogDir
+	}
+	if err := checkVerifyLogDir(cfg.VerifyLogDir, probe); err != nil {
+		return err
 	}
 
 	rows, sum, err := corpus.ReadLedger(*ledger)
