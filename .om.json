@@ -16,12 +16,12 @@
     {
       "name": "secrets-and-approvals",
       "weight": 3,
-      "guidance": "Only internal/llm/config reads the API key and only internal/llm/anthropic imports the SDK. The key must never appear in logs, errors, fixtures or test output. The approved-tag list and the Claude tier are changed only deliberately; flag any change to config approvals or to the Approved layer as major."
+      "guidance": "Only internal/llm/config reads the API key, and no package in this repo imports a model SDK. The key must never appear in logs, errors, fixtures or test output. The approved-tag list and the Claude tier are changed only deliberately; flag any change to config approvals or to the Approved layer as major."
     },
     {
       "name": "no-network-in-tests",
       "weight": 2,
-      "guidance": "Unit tests make no network calls; tests that need a model use the stub or recorded fixtures. Every LLM call in the repo goes through the wrapper (stack.New), never the SDK directly, with one exception: the eval harness (internal/eval) runs the installed om as an external process and makes no model call itself. Live tests carry the `live` build tag and are never part of the gate."
+      "guidance": "Unit tests make no network calls and no model calls. This repo makes no model call of its own; the eval harness (internal/eval) runs the installed om as an external process and makes no model call itself. Live tests carry the `live` build tag and are never part of the gate."
     },
     {
       "name": "contract-stability",

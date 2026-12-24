@@ -4,11 +4,11 @@ Go library for agentic capabilities around Gas Town. Read `docs/design.md` (the 
 
 ## Hard rules
 
-- **You never have a model API key, and you never need one.** Do not read `~/.config/gt/deepseek.env` or any env file with keys, and do not call a model API. Every test is offline: use `internal/llm/stub`, injected fakes, `httptest` servers or recorded fixtures.
-- **Every LLM call goes through the wrapper** (`stack.New`). Never import `anthropic-sdk-go` outside `internal/llm/anthropic`, and never read a secret outside `internal/llm/config`.
+- **You never have a model API key, and you never need one.** Do not read `~/.config/gt/deepseek.env` or any env file with keys, and do not call a model API. Every test is offline: use injected fakes, `httptest` servers or recorded fixtures.
+- **This repo makes no model call of its own.** Never import a model SDK, and never read a secret outside `internal/llm/config`.
   - One exception: `internal/eval` exec's the installed `om` (a separate reviewer agent that runs its own model) through `execx.Exec`. agent-lab code in `internal/eval` makes no model call, reads no key and imports no SDK, and its tests use `execx.Fake` and never run `om`, `git`, `make` or the network.
 - Fail closed: unknown tag, unknown model, unreadable key, corrupt ledger line, missing fixture and unparseable model output return errors. Never a zero value with a nil error.
-- The cap, approval list and key-reading paths are overseer-reviewed: `internal/llm/ledger`, `internal/llm/layers/capped.go`, `internal/llm/layers/approved.go`, `internal/llm/config`, `internal/llm/anthropic`, and the approvals and prices in `config/llm.json`. Keep changes to them minimal and exactly what the bead asks.
+- The cap and key-reading paths are overseer-reviewed: `internal/llm/ledger`, `internal/llm/config`, and the approvals and prices in `config/llm.json`. Keep changes to them minimal and exactly what the bead asks.
 - Never add a secret, key or token to the repo, a fixture or a log line. Do not hardcode a home directory path.
 - Live tests (`-tags live`) are for the host only and never part of the gate.
 - The eval's `corpus` and `run` commands are host-only and human-approved (`--yes`). The gate and polecats never run them, and the eval never edits the model table or any town config.
