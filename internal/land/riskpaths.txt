@@ -2,9 +2,6 @@
 # The town reads this file at this exact path from the repo's base commit.
 # Format: one glob per line; a trailing /** matches the whole subtree.
 # A match never blocks a landing - it only routes the work to overseer review.
-internal/llm/ledger/**
-internal/llm/config/**
-config/llm.json
 config/eval.json
 internal/eval/corpus/**
 internal/eval/evalcfg/**

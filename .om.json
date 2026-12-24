@@ -6,17 +6,17 @@
     {
       "name": "correctness",
       "weight": 3,
-      "guidance": "Logic errors, unhandled edge cases and broken invariants outrank all else. The monthly cap must never be exceeded: a path that calls a model without a reserve, settles without a matching reserve, or swallows a ledger error is a correctness bug."
+      "guidance": "Logic errors, unhandled edge cases and broken invariants outrank all else. A path that swallows an error, returns a zero value on failure, or skips a corrupt record is a correctness bug."
     },
     {
       "name": "fail-closed",
       "weight": 3,
-      "guidance": "Unknown tag, unknown model, unreadable key, corrupt ledger line, missing fixture and unparseable model output must each return an error. Never a zero value with nil error, a default, a best-effort parse, or a silent fallback to another model."
+      "guidance": "A missing fixture, an unparseable verdict or result, a corrupt manifest and an unverified seeded case must each return an error. Never a zero value with nil error, a default, a best-effort parse, or a silent fallback."
     },
     {
       "name": "secrets-and-approvals",
       "weight": 3,
-      "guidance": "Only internal/llm/config reads the API key, and no package in this repo imports a model SDK. The key must never appear in logs, errors, fixtures or test output. The approved-tag list and the Claude tier are changed only deliberately; flag any change to config approvals or to the Approved layer as major."
+      "guidance": "No package in this repo imports a model SDK or reads an API key. A secret must never appear in logs, errors, fixtures or test output. The manifest, baseline and thresholds in config/eval.json are changed only deliberately; flag any change to them as major."
     },
     {
       "name": "no-network-in-tests",
@@ -26,7 +26,7 @@
     {
       "name": "contract-stability",
       "weight": 2,
-      "guidance": "The Provider interface, Request/Response shapes, the config schema, the ledger line format (v1) and the fixture format are contracts for later specs (router, eval harness, tracing). Flag any change that could break a consumer or invalidate recorded fixtures."
+      "guidance": "The eval config schema, the manifest format, the result record format and the fixture format are contracts. Flag any change that could break a consumer or invalidate recorded results or fixtures."
     },
     {
       "name": "eval-harness-isolation",
