@@ -1,9 +1,8 @@
 # agent-lab
 
 Go library and tools for agentic-AI capabilities around Gas Town. This repo
-makes no model call of its own. It holds the provider config and spend ledger
-(`internal/llm`), the `agent-lab ledger reconcile` command, and the om-review
-eval harness. Design: `docs/design.md`.
+makes no model call of its own. It holds the om-review eval harness.
+Design: `docs/design.md`.
 
 ## Part of Gas Town
 

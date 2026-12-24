@@ -994,17 +994,22 @@ func TestMultiArmReportCostsAbsent(t *testing.T) {
 	}
 }
 
-func TestRunDispatchesEvalAndKeepsLedger(t *testing.T) {
-	now := time.Date(2026, 10, 11, 0, 0, 0, 0, time.UTC)
-	if code := run([]string{"eval"}, now); code != 2 {
-		t.Fatalf("eval without args: exit %d", code)
+func TestRunDispatchesEval(t *testing.T) {
+	t.Parallel()
+	var stderr bytes.Buffer
+	if code := run([]string{"eval"}, &stderr); code != 2 || !strings.Contains(stderr.String(), evalUsage) {
+		t.Fatalf("eval without args: exit %d stderr %q", code, stderr.String())
 	}
-	if code := run([]string{"ledger"}, now); code != 2 {
-		t.Fatalf("ledger usage: exit %d", code)
+}
+
+func TestRunUsageNamesEvalNotLedger(t *testing.T) {
+	t.Parallel()
+	var stderr bytes.Buffer
+	if code := run(nil, &stderr); code != 2 {
+		t.Fatalf("no args: exit %d, want 2", code)
 	}
-	missing := filepath.Join(t.TempDir(), "none.json")
-	if code := run([]string{"ledger", "reconcile", "--config", missing, "--observed-usd", "1"}, now); code != 2 {
-		t.Fatalf("ledger reconcile with a missing config: exit %d", code)
+	if !strings.Contains(stderr.String(), "eval") || strings.Contains(stderr.String(), "ledger") {
+		t.Fatalf("usage %q must name eval and not ledger", stderr.String())
 	}
 }
 
