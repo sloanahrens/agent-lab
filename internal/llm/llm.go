@@ -10,8 +10,8 @@ type Message struct {
 
 // Request is one model call. Callers set Tag, Tier (optional), System,
 // Messages and MaxTokens. Tier is "cheap" | "standard" | "judge"; empty means
-// the config's default tier. Provider, Model and NeedsApproval are stamped by
-// the Tiered layer and ignored if a caller sets them.
+// the config's default tier. No code in this repo sets Provider, Model or
+// NeedsApproval.
 type Request struct {
 	Tag       string    `json:"tag"`
 	Tier      string    `json:"tier,omitempty"`
@@ -29,8 +29,7 @@ type Request struct {
 	NeedsApproval bool   `json:"-"`
 }
 
-// Response is the result of one call (or, from structured.Complete, the
-// sum of several attempts).
+// Response is the result of one call.
 type Response struct {
 	Text      string
 	InTokens  int

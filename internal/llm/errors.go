@@ -32,7 +32,7 @@ func (e *TransportError) Error() string {
 
 func (e *TransportError) Unwrap() error { return e.Err }
 
-// Retryable reports whether the Retrying layer may try again.
+// Retryable reports whether a caller may try the call again.
 func (e *TransportError) Retryable() bool {
 	return e.Status == 0 || e.Status == 429 || e.Status >= 500
 }

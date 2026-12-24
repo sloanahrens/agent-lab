@@ -1,9 +1,9 @@
 # agent-lab
 
-Go library and tools for agentic-AI capabilities around Gas Town. The first
-component is the provider wrapper (`internal/llm`): every LLM call goes through
-it, with tags, tiers, approvals, a monthly spend cap, retries and offline
-replay. Design: `docs/design.md`.
+Go library and tools for agentic-AI capabilities around Gas Town. This repo
+makes no model call of its own. It holds the provider config and spend ledger
+(`internal/llm`), the `agent-lab ledger reconcile` command, and the om-review
+eval harness. Design: `docs/design.md`.
 
 ## Part of Gas Town
 
