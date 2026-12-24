@@ -1,0 +1,66 @@
+# The namespace, egress policy, work claim and loader pod of the om-review eval
+# corpus build. The corpus is a cluster Job, never a Mac run (al-jb5). An
+# operator or overseer applies this by hand. Before job.yaml runs, the claim
+# holds /work/agent-lab (the built binary), /work/eval-ext.json (the run's
+# config), /work/gastown (a clone) and /work/ledger.jsonl, copied in through
+# the loader pod; delete that pod before the Job mounts the claim.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: al-corpus
+---
+# The Job runs mutated code: DNS and the public internet (Go modules), nothing
+# in the cluster, the VM or the Mac.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress
+  namespace: al-corpus
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: work
+  namespace: al-corpus
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 15Gi
+---
+# Holds the volume open for kubectl cp, before and after the Job.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: loader
+  namespace: al-corpus
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  containers:
+    - name: loader
+      image: forgejo:3000/bot-registry/ci-base@sha256:803b0357330037949b012f2219ce7661546088ee9cc3736e028bd95f144aba93
+      imagePullPolicy: IfNotPresent
+      command: [sleep, "3600"]
+      volumeMounts:
+        - {name: work, mountPath: /work}
+  volumes:
+    - name: work
+      persistentVolumeClaim:
+        claimName: work

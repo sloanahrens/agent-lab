@@ -1,0 +1,43 @@
+# The om-review eval corpus build. Apply base.yaml first and load the claim.
+# The manifest is written to /work/out/manifest.json; decisions are kept beside
+# it, so a re-applied Job resumes. Delete the finished Job before re-applying.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: full2
+  namespace: al-corpus
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 172800
+  template:
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      containers:
+        - name: corpus
+          image: forgejo:3000/bot-registry/ci-base@sha256:803b0357330037949b012f2219ce7661546088ee9cc3736e028bd95f144aba93
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: HOME, value: /work/home}
+            - {name: GOCACHE, value: /work/gocache}
+            - {name: GOMODCACHE, value: /work/gomod}
+          resources:
+            requests: {cpu: "2", memory: 4Gi}
+            limits: {cpu: "6", memory: 12Gi}
+          command: [sh, -ec]
+          args:
+            - |
+              git -C /work/gastown worktree prune
+              start=$(date +%s)
+              /work/agent-lab eval om-review corpus --config /work/eval-ext.json \
+                --repo /work/gastown --ledger /work/ledger.jsonl \
+                --out /work/out/manifest.json --yes
+              echo "full2: corpus took $(( $(date +%s) - start ))s"
+              sha256sum /work/out/manifest.json
+          volumeMounts:
+            - {name: work, mountPath: /work}
+      volumes:
+        - name: work
+          persistentVolumeClaim:
+            claimName: work
