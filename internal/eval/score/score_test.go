@@ -1,7 +1,9 @@
 package score
 
 import (
+	"encoding/json"
 	"math"
+	"os"
 	"reflect"
 	"testing"
 
@@ -10,6 +12,36 @@ import (
 )
 
 func near(a, b, eps float64) bool { return math.Abs(a-b) <= eps }
+
+// shippedBar reads the eval's decision bar from config/eval.json, the single
+// copy of its values, and fails the test if the file cannot be read or decoded
+// or leaves any threshold zero.
+func shippedBar(t *testing.T) Bar {
+	t.Helper()
+	b, err := os.ReadFile("../../../config/eval.json")
+	if err != nil {
+		t.Fatalf("shipped config: %v", err)
+	}
+	var cfg struct {
+		Bar struct {
+			RecallMargin       float64 `json:"recall_margin"`
+			FalseRejectMargin  float64 `json:"false_reject_margin"`
+			StayRecallGap      float64 `json:"stay_recall_gap"`
+			StayFalseRejectGap float64 `json:"stay_false_reject_gap"`
+			MaxTimeoutRate     float64 `json:"max_timeout_rate"`
+		} `json:"bar"`
+	}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatalf("shipped config: %v", err)
+	}
+	bar := Bar{RecallMargin: cfg.Bar.RecallMargin, FalseRejectMargin: cfg.Bar.FalseRejectMargin,
+		StayRecallGap: cfg.Bar.StayRecallGap, StayFalseRejectGap: cfg.Bar.StayFalseRejectGap,
+		MaxTimeoutRate: cfg.Bar.MaxTimeoutRate}
+	if bar.RecallMargin == 0 || bar.FalseRejectMargin == 0 || bar.StayRecallGap == 0 || bar.StayFalseRejectGap == 0 || bar.MaxTimeoutRate == 0 {
+		t.Fatalf("shipped bar has a zero threshold: %+v", bar)
+	}
+	return bar
+}
 
 func TestWilson(t *testing.T) {
 	r := Wilson(8, 10)
@@ -344,15 +376,8 @@ func arm(recallK, recallN, frK, frN int) ArmSummary {
 	return a
 }
 
-func TestDefaultBar(t *testing.T) {
-	b := DefaultBar()
-	if b.RecallMargin != 0.10 || b.FalseRejectMargin != 0.05 || b.StayRecallGap != 0.20 || b.StayFalseRejectGap != 0.10 || b.MaxTimeoutRate != 0.05 {
-		t.Fatalf("bar = %+v", b)
-	}
-}
-
 func TestDecide(t *testing.T) {
-	bar := DefaultBar()
+	bar := shippedBar(t)
 	tests := []struct {
 		name          string
 		sonnet, flash ArmSummary
@@ -383,8 +408,7 @@ func TestDecide(t *testing.T) {
 // is Stay before any other check, and the baseline's timeouts are never judged.
 func TestDecideTimeoutRate(t *testing.T) {
 	t.Parallel()
-	bar := DefaultBar()
-	bar.MaxTimeoutRate = 0.05
+	bar := shippedBar(t)
 	timeouts := func(a ArmSummary, k, n int) ArmSummary {
 		a.TimeoutRate = Wilson(k, n)
 		return a
@@ -416,8 +440,7 @@ func TestDecideTimeoutRate(t *testing.T) {
 // the bar's share of non-timeout errors plus missing cases is Inconclusive.
 func TestDecideUnscoredRate(t *testing.T) {
 	t.Parallel()
-	bar := DefaultBar()
-	bar.MaxTimeoutRate = 0.05
+	bar := shippedBar(t)
 	withCounts := func(a ArmSummary, seeded, unmodified, errs, timeouts, missing int) ArmSummary {
 		a.Seeded, a.Unmodified, a.Errors, a.Timeouts, a.Missing = seeded, unmodified, errs, timeouts, missing
 		return a
@@ -455,7 +478,7 @@ func macroArm(ops map[string]Rate, frK, frN int) ArmSummary {
 
 func TestDecideMacro(t *testing.T) {
 	t.Parallel()
-	bar := DefaultBar()
+	bar := shippedBar(t)
 	two := func(drop, off Rate) map[string]Rate {
 		return map[string]Rate{"drop-assert": drop, "off-by-one": off}
 	}
