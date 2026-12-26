@@ -31,7 +31,7 @@
     {
       "name": "eval-harness-isolation",
       "weight": 2,
-      "guidance": "internal/eval never imports the SDK, reads a key or calls a model: it only exec's om through execx.Exec. Unit tests use execx.Fake and never run om, git, make or the network. omrun never reads or writes the live ~/.config/om/config.json (private XDG_CONFIG_HOME, every om setting passed as a flag) and never overrides HOME. A corrupt manifest, an unreadable result, an unverified seeded case or an unparseable verdict must return an error, never an empty summary. The eval never edits the model table or any town config."
+      "guidance": "internal/eval never imports the SDK, reads a key or calls a model: it only exec's om through execx.Exec. Unit tests use execx.Fake and never run om, git, make or the network. One exception: a test in internal/eval may run real git only against a repository it creates itself in a temporary directory. omrun never reads or writes the live ~/.config/om/config.json (private XDG_CONFIG_HOME, every om setting passed as a flag) and never overrides HOME. A corrupt manifest, an unreadable result, an unverified seeded case or an unparseable verdict must return an error, never an empty summary. The eval never edits the model table or any town config."
     },
     {
       "name": "test-engineering",
