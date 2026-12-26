@@ -11,7 +11,7 @@ deleted. What remains:
 
 | Package | Does | Depends on |
 |---|---|---|
-| `internal/eval` (`corpus`, `evalcfg`, `execx`, `mutate`, `omrun`, `results`, `runner`, `score`) | om-review eval: selects landings, runs `om` through `execx`, seeds mutants, scores arms; makes no model call and reads no key | stdlib and its own subpackages |
+| `internal/eval` (`corpus`, `evalcfg`, `execx`, `mutate`, `omrun`, `results`, `runner`, `score`) | om-review eval: selects landings, runs `om` through `execx`, seeds mutants, scores arms; makes no model call and reads no key | stdlib, its own subpackages and `go.yaml.in/yaml/v4` (`corpus`) |
 
 `agent-lab eval om-review corpus|run|report|jobcheck` is the operator surface.
 

@@ -21,10 +21,13 @@ judges each arm against the baseline.
 agent-lab eval om-review corpus --repo <repo> --ledger <jsonl> --yes
 agent-lab eval om-review run --repo <repo> --yes
 agent-lab eval om-review report
+agent-lab eval om-review jobcheck <manifest>...
 ```
 
 `corpus` selects the cases into a manifest, `run` reviews each case with every
 arm, and `report` prints the comparison table and writes `summary.md`.
+`jobcheck` refuses a Kubernetes manifest whose container images are not
+registry digests or whose pull policy cannot pull (`CheckJobManifest`).
 
 The manifest, `eval/corpus/om-review/manifest.json`, is frozen: every arm is
 scored on the same 120 cases, and it is not rebuilt, because a rebuilt corpus is
@@ -48,8 +51,9 @@ stored result) is a timeout: it is no verdict and never an approve or a reject.
 The report shows each arm's `Timed out` rate beside its recall and false-reject.
 `Decide` rules an arm out (`stay`) when its timeout rate passes
 `bar.max_timeout_rate` in `config/eval.json`, 5%, checked before recall and
-false-reject. The 5% was set with the live om stage's 808 landings in view, none
-of which timed out.
+false-reject. Either arm whose errors other than timeouts, plus missing cases,
+pass `bar.max_timeout_rate` of its cases makes the result `inconclusive`. The 5%
+was set with the live om stage's 808 landings in view, none of which timed out.
 
 Besides its per-case results, a results date directory holds `run.json` (each
 arm's model, backend command, harness commit and om version) and `costs.json`
