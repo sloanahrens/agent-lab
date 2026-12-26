@@ -4,7 +4,7 @@ Go library for agentic capabilities around Gas Town. Read `docs/design.md` (the 
 
 ## Hard rules
 
-- **You never have a model API key, and you never need one.** Do not read any env file with keys, and do not call a model API. Every test is offline: use injected fakes, `httptest` servers or recorded fixtures.
+- **You never have a model API key, and you never need one.** Do not read any env file with keys, and do not call a model API. Every test is offline: use injected fakes or recorded fixtures.
 - **This repo makes no model call of its own.** Never import a model SDK, and never read a secret.
   - One exception: `internal/eval` exec's the installed `om` (a separate reviewer agent that runs its own model) through `execx.Exec`. agent-lab code in `internal/eval` makes no model call, reads no key and imports no SDK, and its tests use `execx.Fake` and never run `om`, `git`, `make` or the network.
 - Fail closed: a corrupt manifest, missing fixture, unreadable result and unparseable model output return errors. Never a zero value with a nil error.
@@ -22,7 +22,7 @@ Go library for agentic capabilities around Gas Town. Read `docs/design.md` (the 
 
 ## Eval harness
 
-`internal/eval/...` and `agent-lab eval om-review corpus|run|report` implement the om-review eval. `config/eval.json` names a `baseline` arm, and each arm declares a `model`; `report` compares every other arm to the baseline in one table. A run writes `run.json` (each arm's model, backend command, harness commit and om version) beside its results, and `costs.json` in a results date directory is a hand-entered map of arm name to US dollars that the report turns into cost per review. An arm's backend is a host command outside this repo, and the harness reads no key. Results are data, not failures: a live run exits 0 even when reviews error.
+`internal/eval/...` and `agent-lab eval om-review corpus|run|report|jobcheck` implement the om-review eval. `jobcheck` refuses a Kubernetes Job manifest whose container image is not a registry digest or whose `imagePullPolicy` is `Never`. `config/eval.json` names a `baseline` arm, and each arm declares a `model`; `report` compares every other arm to the baseline in one table. A run writes `run.json` (each arm's model, backend command, harness commit and om version) beside its results, and `costs.json` in a results date directory is a hand-entered map of arm name to US dollars that the report turns into cost per review. An arm's backend is a host command outside this repo, and the harness reads no key. Results are data, not failures: a live run exits 0 even when reviews error.
 `corpus` keeps its per-landing decisions in `<out>.progress.jsonl` beside the manifest (`cmd/agent-lab/eval.go`): a run stopped before the manifest is saved leaves it, a rerun with the same config resumes from it, and a saved manifest removes it.
 
 ## Gate
