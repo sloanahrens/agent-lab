@@ -49,9 +49,14 @@ func TestShippedConfigLoads(t *testing.T) {
 	}
 }
 
-func TestScoreBarMatchesDefault(t *testing.T) {
-	if got := loadShipped(t).ScoreBar(); got != score.DefaultBar() {
-		t.Fatalf("ScoreBar = %+v, want %+v", got, score.DefaultBar())
+// TestShippedBarValues pins the bar fixed before the eval ran: 10 and 5 points
+// to recommend, 20 and 10 points to stay, with the 5% timeout ceiling of the
+// 12-10 ruling (al-0o7).
+func TestShippedBarValues(t *testing.T) {
+	t.Parallel()
+	want := score.Bar{RecallMargin: 0.10, FalseRejectMargin: 0.05, StayRecallGap: 0.20, StayFalseRejectGap: 0.10, MaxTimeoutRate: 0.05}
+	if got := loadShipped(t).ScoreBar(); got != want {
+		t.Fatalf("ScoreBar = %+v, want %+v", got, want)
 	}
 }
 

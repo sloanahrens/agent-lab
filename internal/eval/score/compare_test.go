@@ -13,7 +13,7 @@ func sumArm(arm string, recallK, frK, n int) ArmSummary {
 }
 
 func TestMultiArmCompareRows(t *testing.T) {
-	bar := DefaultBar()
+	bar := shippedBar(t)
 	sonnet := sumArm("sonnet", 9, 1, 10)
 	// A second kind only the split arm also scores.
 	sonnet.RecallByOp["off-by-one"] = Wilson(5, 5)
@@ -48,7 +48,7 @@ func TestMultiArmCompareRows(t *testing.T) {
 }
 
 func TestMultiArmCompareRefusals(t *testing.T) {
-	bar := DefaultBar()
+	bar := shippedBar(t)
 	sonnet := sumArm("sonnet", 9, 1, 10)
 	flash := sumArm("flash", 8, 0, 10)
 	blank := sumArm("", 9, 1, 10)
@@ -74,7 +74,7 @@ func TestMultiArmCompareRefusals(t *testing.T) {
 }
 
 func TestMultiArmCompareBaselineOnly(t *testing.T) {
-	got, err := Compare([]ArmSummary{sumArm("sonnet", 9, 1, 10)}, "sonnet", DefaultBar())
+	got, err := Compare([]ArmSummary{sumArm("sonnet", 9, 1, 10)}, "sonnet", shippedBar(t))
 	if err != nil || len(got) != 0 {
 		t.Fatalf("Compare = %+v, %v; want an empty slice and no error", got, err)
 	}
