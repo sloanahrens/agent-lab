@@ -1,14 +1,11 @@
 # agent-lab architecture
 
-agent-lab is a Go library for agentic capabilities around Gas Town. Its
+agent-lab is a Go module that ships the `agent-lab` binary, for agentic capabilities around Gas Town. Its
 current feature is the om-review eval: it measures how well a candidate model
 arm, run through the `om` reviewer, catches seeded defects in landed Go
 changes, compared with a baseline arm.
 
-This repository makes no model call of its own. It never imports a model SDK
-and never reads a key. The eval runs two things as host commands through
-`execx`: `om`, a separate reviewer agent that runs its own model, and each
-arm's backend command.
+This repository makes no model call of its own. It never imports a model SDK and never reads a key. The harness runs `git`, `go env`, `om` and the configured verify command as host commands through `execx`. It never runs an arm's backend itself: it passes each element of the arm's `backend` to `om` as a `--backend` flag, and `om` runs that command. `om` is a separate reviewer agent, and the model call happens there.
 
 ## 1. Parts
 
@@ -63,8 +60,8 @@ An arm's backend is a host command outside this repository. The harness reads no
 
 - `corpus` runs as a cluster Job. `deploy/corpus/base.yaml` creates the `al-corpus` namespace, an egress policy, the `work` claim and a loader pod. Before the Job starts, the operator copies the inputs (the built binary, the run config, a clone of the repo and the ledger) into the claim through the loader pod, then deletes it. `deploy/corpus/job.yaml` then runs the Job, which writes `/work/out/manifest.json`.
 - `run` runs on the host.
-- `corpus` and `run` both refuse without `--yes`: they print their plan and exit 2. The gate and polecats never run either command.
-- `jobcheck` checks a Kubernetes Job manifest. It refuses a container image that is not a registry digest, or an `imagePullPolicy` of `Never`.
+- `corpus` and `run` both refuse without `--yes`: they print their plan and exit 2. By the repository's rule (`CLAUDE.md`), the gate and polecats never run either command; `make gate` does not invoke them, and nothing else in the code enforces it.
+- `jobcheck` checks a Kubernetes Job manifest. It refuses a manifest with no container, a container without an image, an image that is not a registry digest, an `imagePullPolicy` other than `IfNotPresent` or `Always` (an absent one is accepted), and any YAML anchor, alias or merge key.
 
 ## 5. Build, test, release
 
