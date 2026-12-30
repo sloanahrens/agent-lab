@@ -1,5 +1,5 @@
 # The namespace, egress policy, work claim and loader pod of the om-review eval
-# corpus build. The corpus is a cluster Job, never a Mac run (al-jb5). An
+# corpus build. The corpus is a cluster Job, never a Mac run. An
 # operator or overseer applies this by hand. Before job.yaml runs, the claim
 # holds /work/agent-lab (the built binary), /work/eval-ext.json (the run's
 # config), /work/gastown (a clone) and /work/ledger.jsonl, copied in through

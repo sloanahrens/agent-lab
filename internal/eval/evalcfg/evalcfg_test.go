@@ -37,7 +37,7 @@ func TestShippedConfigLoads(t *testing.T) {
 		t.Fatalf("baseline = %q, want %q", c.Baseline, "haiku")
 	}
 	// The shipped verify_cmd is the one the frozen om-review corpus was built
-	// with (al-jb5): a shell wrapper around make gate-test.
+	// with a shell wrapper around make gate-test.
 	if v := c.VerifyCmd; len(v) != 3 || !reflect.DeepEqual(v[:2], []string{"sh", "-ec"}) || !strings.Contains(v[2], "make gate-test") || !strings.Contains(v[2], "signal: killed") || !strings.Contains(v[2], "rc=137") {
 		t.Fatalf("verify_cmd = %v", c.VerifyCmd)
 	}
@@ -50,8 +50,7 @@ func TestShippedConfigLoads(t *testing.T) {
 }
 
 // TestShippedBarValues pins the bar fixed before the eval ran: 10 and 5 points
-// to recommend, 20 and 10 points to stay, with the 5% timeout ceiling of the
-// 12-10 ruling (al-0o7).
+// to recommend, 20 and 10 points to stay, with a 5% timeout ceiling.
 func TestShippedBarValues(t *testing.T) {
 	t.Parallel()
 	want := score.Bar{RecallMargin: 0.10, FalseRejectMargin: 0.05, StayRecallGap: 0.20, StayFalseRejectGap: 0.10, MaxTimeoutRate: 0.05}
