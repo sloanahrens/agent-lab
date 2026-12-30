@@ -445,7 +445,7 @@ func planRun(o runner.Options) (runner.Plan, []omrun.Arm, []omrun.Arm, []omrun.A
 }
 
 // recordStored gives a wholly stored arm an entry when run.json has none, for
-// results stored before this feature recorded provenance. The entry says so in
+// stored results that carry no provenance. The entry says so in
 // every provenance field rather than claiming this run produced the verdicts;
 // an arm that already has an entry keeps it untouched.
 func recordStored(root, date string, stored []omrun.Arm, started time.Time) error {
