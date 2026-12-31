@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	evalUsage = "usage: agent-lab eval om-review corpus|run|report|jobcheck [flags]"
+	evalUsage = "usage: agent-lab eval om-review corpus|run|report|jobcheck [flags]\n       agent-lab eval monthly [flags]"
 
 	defaultManifest = "eval/corpus/om-review/manifest.json"
 	defaultResults  = "eval/results/om-review"
@@ -52,6 +52,14 @@ type evalDeps struct {
 // whose reviews errored is a success: errors are data) and 2 on a usage,
 // system or harness error.
 func runEval(args []string, d evalDeps) int {
+	if len(args) > 0 && args[0] == "monthly" {
+		err := evalMonthly(args[1:], d)
+		if err == nil || errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		fmt.Fprintln(d.Stderr, "agent-lab:", err)
+		return 2
+	}
 	if len(args) < 2 || args[0] != "om-review" {
 		fmt.Fprintln(d.Stderr, evalUsage)
 		return 2
