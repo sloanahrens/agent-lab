@@ -9,7 +9,6 @@ Go library for agentic capabilities around Gas Town. Read `docs/design.md` (the 
   - One exception: `internal/eval` exec's the installed `om` (a separate reviewer agent that runs its own model) through `execx.Exec`. agent-lab code in `internal/eval` makes no model call, reads no key and imports no SDK, and its tests use `execx.Fake` and never run `om`, `git`, `make` or the network. One exception: a test in internal/eval may run real git only against a repository it creates itself in a temporary directory.
 - Fail closed: a corrupt manifest, missing fixture, unreadable result and unparseable model output return errors. Never a zero value with a nil error.
 - Never add a secret, key or token to the repo, a fixture or a log line. Do not hardcode a home directory path.
-- Live tests (`-tags live`) are for the host only and never part of the gate.
 - The eval's `corpus` and `run` commands are human-approved (`--yes`): `corpus` runs as a cluster Job and `run` on the host. The gate and polecats never run them, and the eval never edits the model table or any town config.
 
 ## Vocabulary
