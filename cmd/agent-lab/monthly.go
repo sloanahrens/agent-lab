@@ -30,7 +30,7 @@ func evalMonthly(args []string, d evalDeps) error {
 	resultsRoot := fs.String("results", "", "results root directory")
 	baselinePath := fs.String("baseline", "", "baseline record JSON file")
 	armList := fs.String("arms", "", "comma-separated extra arms to run alongside the baseline")
-	rebase := fs.Bool("rebase", false, "overwrite an existing baseline record with this valid run")
+	rebase := fs.Bool("rebase", false, "record this valid run as the baseline, whether or not one exists (one-off hand run)")
 	printPlist := fs.Bool("print-plist", false, "print a launchd plist for the monthly job and exit")
 	if err := parseFlags(fs, args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -91,6 +91,9 @@ func evalMonthly(args []string, d evalDeps) error {
 	}
 	if hasBase && !*rebase && stored.Arm != cfg.Baseline {
 		return failMonthly(ctx, d, fmt.Sprintf("invalid run: baseline %s is for arm %q, config baseline is %q", *baselinePath, stored.Arm, cfg.Baseline), "unavailable", resultsDir)
+	}
+	if !hasBase && !*rebase {
+		return failMonthly(ctx, d, fmt.Sprintf("invalid run: no baseline at %s; run the monthly command once by hand with --rebase to record one", *baselinePath), "unavailable", resultsDir)
 	}
 	if err := os.MkdirAll(*resultsRoot, 0o755); err != nil {
 		return failMonthly(ctx, d, "invalid run: results dir: "+err.Error(), "unavailable", resultsDir)

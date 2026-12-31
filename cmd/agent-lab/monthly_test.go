@@ -227,7 +227,7 @@ func TestEvalMonthly(t *testing.T) {
 			} else {
 				tc.setup(h)
 			}
-			h.expect(t, h.monthlyArgs(tc.extra...), tc.want == "", tc.want)
+			h.expect(t, h.monthlyArgs(append([]string{"--rebase"}, tc.extra...)...), tc.want == "", tc.want)
 			ok := tc.want == ""
 			if !ok {
 				checkEscalate(t, h)
@@ -248,7 +248,7 @@ func TestEvalMonthly(t *testing.T) {
 		t.Parallel()
 		h := newMonthlyHarness(t)
 		h.mixedManifest(1, 1)
-		h.expect(t, h.monthlyArgs(), true, "")
+		h.expect(t, h.monthlyArgs("--rebase"), true, "")
 		if !strings.Contains(h.stdout.String(), "it is the baseline") {
 			t.Errorf("stdout %q does not say it is the baseline", h.stdout.String())
 		}
@@ -313,11 +313,30 @@ func TestEvalMonthly(t *testing.T) {
 			t.Fatalf("%d reviews ran for a wrong-arm baseline", len(h.reviewArgs))
 		}
 	})
+	t.Run("missing baseline without rebase escalates before any review", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		h.expect(t, h.monthlyArgs(), false, "--rebase")
+		checkEscalate(t, h)
+		if !strings.Contains(h.stderr.String(), h.baselinePath()) {
+			t.Errorf("stderr %q does not name the baseline path", h.stderr.String())
+		}
+		if len(h.reviewArgs) != 0 {
+			t.Fatalf("%d reviews ran with no baseline and no --rebase", len(h.reviewArgs))
+		}
+		if _, err := os.Stat(h.baselinePath()); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("run without --rebase wrote the baseline: %v", err)
+		}
+		if _, err := os.Stat(h.resultsRoot()); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("run without --rebase wrote results: %v", err)
+		}
+	})
 	t.Run("arms runs extra arms beside the baseline", func(t *testing.T) {
 		t.Parallel()
 		h := newMonthlyHarness(t)
 		h.mixedManifest(1, 1)
-		h.expect(t, h.monthlyArgs("--arms", "flash"), true, "")
+		h.expect(t, h.monthlyArgs("--arms", "flash", "--rebase"), true, "")
 		if rs, err := results.Read(filepath.Join(h.resultsRoot(), "2026-10-11", "flash")); err != nil || len(rs) != 2 {
 			t.Fatalf("flash results = %d, %v; want 2", len(rs), err)
 		}
@@ -339,8 +358,7 @@ func TestEvalMonthly(t *testing.T) {
 		t.Parallel()
 		h := newMonthlyHarness(t)
 		h.mixedManifest(1, 1)
-		args := h.monthlyArgs()
-		args[len(args)-1] = filepath.Join(h.dir, "missing", "baseline.json")
+		args := append(h.monthlyArgs("--rebase"), "--baseline", filepath.Join(h.dir, "missing", "baseline.json"))
 		h.expect(t, args, false, "baseline")
 		checkEscalate(t, h)
 	})
