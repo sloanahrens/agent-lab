@@ -47,10 +47,45 @@ func (h *harness) storeResult(id, arm string) {
 // failU1 makes the fake git fail to add the checkout of case u1.
 func (h *harness) failU1() {
 	h.fake.Handler = func(c execx.Call) (execx.Output, error) {
+		if c.Name == "gt" {
+			return execx.Output{}, nil
+		}
 		if c.Name == "git" && len(c.Args) > 2 && c.Args[2] == "worktree" && strings.HasSuffix(c.Args[len(c.Args)-2], "/u1") {
 			return execx.Output{}, errors.New("worktree broke")
 		}
 		return h.handle(c)
+	}
+}
+
+// failGt makes the fake gt fail with err or a nonzero exit.
+func (h *harness) failGt(err error, out execx.Output) {
+	h.fake.Handler = func(c execx.Call) (execx.Output, error) {
+		if c.Name == "gt" {
+			return out, err
+		}
+		return h.handle(c)
+	}
+}
+
+// checkEscalate asserts the run raised exactly one HIGH escalation whose
+// message carries the rates and results directory.
+func checkEscalate(t *testing.T, h *harness) {
+	t.Helper()
+	var n int
+	for _, c := range h.fake.Calls() {
+		if c.Name != "gt" {
+			continue
+		}
+		n++
+		if len(c.Args) != 4 || c.Args[0] != "escalate" || c.Args[2] != "-s" || c.Args[3] != "HIGH" {
+			t.Fatalf("gt args %v; want escalate <msg> -s HIGH", c.Args)
+		}
+		if !strings.Contains(c.Args[1], "rates: ") || !strings.Contains(c.Args[1], "results ") {
+			t.Errorf("escalation message %q lacks rates and results", c.Args[1])
+		}
+	}
+	if n != 1 {
+		t.Fatalf("gt calls = %d, want 1", n)
 	}
 }
 
@@ -75,11 +110,11 @@ func TestEvalMonthly(t *testing.T) {
 			h.mixedManifest(1, 1)
 			h.write(filepath.Join(h.resultsRoot(), "2026-10-11", "sonnet", "corrupt.json"), "{")
 		}, "results unreadable"},
-		{"summarize fails", nil, func(h *harness) { h.mixedManifest(1, 1); h.storeResult("stray", "sonnet") }, "monthly: summarize:"},
+		{"summarize fails", nil, func(h *harness) { h.mixedManifest(1, 1); h.storeResult("stray", "sonnet") }, "invalid run: summarize:"},
 		{"report fails", nil, func(h *harness) {
 			h.mixedManifest(1, 1)
 			h.write(filepath.Join(h.resultsRoot(), "2026-10-11", "costs.json"), "{")
-		}, "monthly: report:"},
+		}, "invalid run: report:"},
 		{"baseline arm has no results", nil, func(h *harness) {
 			h.mixedManifest(1, 1)
 			h.storeResult("s1", "flash")
@@ -89,10 +124,25 @@ func TestEvalMonthly(t *testing.T) {
 		{"errors exceed max_timeout_rate", nil, func(h *harness) { h.mixedManifest(1, 1); h.omOut = "not json" }, "exceed max_timeout_rate"},
 		{"no unmodified case", nil, func(h *harness) { h.mixedManifest(1, 0) }, "rate over zero cases: false-reject"},
 		{"no seeded case", nil, func(h *harness) { h.mixedManifest(0, 1) }, "rate over zero cases: strict recall, seeded-blocked"},
+		{"escalation error is returned", nil, func(h *harness) {
+			h.write(h.manifestPath(), "{")
+			h.failGt(errors.New("gt not found"), execx.Output{})
+		}, "escalate: gt not found"},
+		{"escalation nonzero exit is returned", nil, func(h *harness) {
+			h.write(h.manifestPath(), "{")
+			h.failGt(nil, execx.Output{Exit: 1})
+		}, "escalate exited 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
+			base := h.fake.Handler
+			h.fake.Handler = func(c execx.Call) (execx.Output, error) {
+				if c.Name == "gt" {
+					return execx.Output{}, nil
+				}
+				return base(c)
+			}
 			if tc.setup == nil {
 				h.mixedManifest(1, 1)
 			} else {
@@ -105,6 +155,7 @@ func TestEvalMonthly(t *testing.T) {
 				t.Fatalf("exit %d stderr %q; want ok=%v containing %q", code, h.stderr.String(), ok, tc.want)
 			}
 			if !ok {
+				checkEscalate(t, h)
 				return
 			}
 			if !strings.Contains(h.stdout.String(), "monthly: strict recall 0.000, false-reject 0.000, seeded-blocked 0.000") {

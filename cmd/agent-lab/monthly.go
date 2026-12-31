@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,43 +20,54 @@ import (
 // evalMonthly runs the config's baseline arm over the frozen corpus, writes
 // the report under --results/<date>, and fails unless the run is valid.
 func evalMonthly(args []string, d evalDeps) error {
+	ctx := context.Background()
 	fs := d.flags("monthly")
 	cfgPath := fs.String("config", evalcfg.Path(), "eval config file")
 	manifest := fs.String("manifest", defaultManifest, "corpus manifest")
 	repo := fs.String("repo", "", "repo the cases were selected from")
 	resultsRoot := fs.String("results", "", "results root directory")
 	if err := parseFlags(fs, args); err != nil {
-		return err
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		dir := ""
+		if filepath.IsAbs(*resultsRoot) {
+			dir = filepath.Join(*resultsRoot, d.Now().UTC().Format("2006-01-02"))
+		}
+		return failMonthly(ctx, d, err.Error(), "unavailable", dir)
+	}
+	date := d.Now().UTC().Format("2006-01-02")
+	resultsDir := ""
+	if filepath.IsAbs(*resultsRoot) {
+		resultsDir = filepath.Join(*resultsRoot, date)
 	}
 	for _, f := range []struct{ name, v string }{{"repo", *repo}, {"results", *resultsRoot}} {
 		if f.v == "" || !filepath.IsAbs(f.v) {
-			return fmt.Errorf("--%s must be a required absolute path, got %q", f.name, f.v)
+			return failMonthly(ctx, d, fmt.Sprintf("--%s must be a required absolute path, got %q", f.name, f.v), "unavailable", resultsDir)
 		}
 	}
 	cfg, err := evalcfg.Load(*cfgPath)
 	if err != nil {
-		return err
+		return failMonthly(ctx, d, "invalid run: "+err.Error(), "unavailable", resultsDir)
 	}
 	m, err := corpus.Load(*manifest)
 	if err != nil {
-		return err
+		return failMonthly(ctx, d, "invalid run: "+err.Error(), "unavailable", resultsDir)
 	}
 	all, err := cfg.OmArms(d.Home)
 	if err != nil {
-		return err
+		return failMonthly(ctx, d, "invalid run: "+err.Error(), "unavailable", resultsDir)
 	}
 	arms, err := pickArms(all, cfg.Baseline)
 	if err != nil {
-		return err
+		return failMonthly(ctx, d, "invalid run: "+err.Error(), "unavailable", resultsDir)
 	}
-	date := d.Now().UTC().Format("2006-01-02")
-	resultsDir := filepath.Join(*resultsRoot, date)
 	if err := os.MkdirAll(*resultsRoot, 0o755); err != nil {
-		return err
+		return failMonthly(ctx, d, "invalid run: results dir: "+err.Error(), "unavailable", resultsDir)
 	}
 	scratch, err := os.MkdirTemp(*resultsRoot, ".monthly-scratch-")
 	if err != nil {
-		return err
+		return failMonthly(ctx, d, "invalid run: scratch dir: "+err.Error(), "unavailable", resultsDir)
 	}
 	defer os.RemoveAll(scratch)
 	omOpts := omrun.Options{OmBin: cfg.OmBin, Depth: cfg.OmDepth, Threshold: cfg.OmThreshold, Timeout: cfg.OmTimeout(), Now: d.Now}
@@ -75,16 +87,17 @@ func evalMonthly(args []string, d evalDeps) error {
 			return omrun.Review(ctx, d.X, c, a, checkout, oo)
 		},
 	}
-	_, runErr := runner.Run(context.Background(), o)
+	_, runErr := runner.Run(ctx, o)
+	ratesS := "unavailable"
+	var sum *score.ArmSummary
 	rs, readErr := results.ReadDate(*resultsRoot, date)
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return fmt.Errorf("monthly: results unreadable: %w", readErr)
+		return failMonthly(ctx, d, "invalid run: results unreadable: "+readErr.Error(), ratesS, resultsDir)
 	}
-	var sum *score.ArmSummary
 	if readErr == nil {
 		sums, err := score.Summarise(m.Cases, rs, cfg.ToleranceLines)
 		if err != nil {
-			return fmt.Errorf("monthly: summarize: %w", err)
+			return failMonthly(ctx, d, "invalid run: summarize: "+err.Error(), ratesS, resultsDir)
 		}
 		for i := range sums {
 			if sums[i].Arm == cfg.Baseline {
@@ -92,20 +105,24 @@ func evalMonthly(args []string, d evalDeps) error {
 			}
 		}
 	}
+	if sum != nil {
+		ratesS = fmt.Sprintf("strict recall %.3f, false-reject %.3f, seeded-blocked %.3f",
+			sum.RecallStrict.P, sum.FalseReject.P, sum.SeededBlocked.P)
+	}
 	if sum == nil {
 		if runErr != nil {
-			return fmt.Errorf("monthly: runner failed: %w; baseline arm %q has no results under %s", runErr, cfg.Baseline, resultsDir)
+			return failMonthly(ctx, d, fmt.Sprintf("invalid run: runner failed: %v; baseline arm %q has no results under %s", runErr, cfg.Baseline, resultsDir), ratesS, resultsDir)
 		}
-		return fmt.Errorf("monthly: baseline arm %q has no results under %s", cfg.Baseline, resultsDir)
+		return failMonthly(ctx, d, fmt.Sprintf("invalid run: baseline arm %q has no results under %s", cfg.Baseline, resultsDir), ratesS, resultsDir)
 	}
 	if runErr != nil {
-		return fmt.Errorf("monthly: runner failed: %w", runErr)
+		return failMonthly(ctx, d, fmt.Sprintf("invalid run: runner failed: %v", runErr), ratesS, resultsDir)
 	}
 	if sum.Missing > 0 {
-		return fmt.Errorf("monthly: %d case(s) missing for baseline arm %q", sum.Missing, cfg.Baseline)
+		return failMonthly(ctx, d, fmt.Sprintf("invalid run: %d case(s) missing for baseline arm %q", sum.Missing, cfg.Baseline), ratesS, resultsDir)
 	}
 	if rate := float64(sum.Errors) / float64(len(m.Cases)); rate > cfg.Bar.MaxTimeoutRate+1e-9 {
-		return fmt.Errorf("monthly: %d errors of %d cases (%.3f) exceed max_timeout_rate %.3f", sum.Errors, len(m.Cases), rate, cfg.Bar.MaxTimeoutRate)
+		return failMonthly(ctx, d, fmt.Sprintf("invalid run: %d errors of %d cases (%.3f) exceed max_timeout_rate %.3f", sum.Errors, len(m.Cases), rate, cfg.Bar.MaxTimeoutRate), ratesS, resultsDir)
 	}
 	var zero []string
 	if sum.RecallStrict.N == 0 {
@@ -118,12 +135,27 @@ func evalMonthly(args []string, d evalDeps) error {
 		zero = append(zero, "seeded-blocked")
 	}
 	if len(zero) > 0 {
-		return fmt.Errorf("monthly: rate over zero cases: %s", strings.Join(zero, ", "))
+		return failMonthly(ctx, d, "invalid run: rate over zero cases: "+strings.Join(zero, ", "), ratesS, resultsDir)
 	}
 	if err := evalReport([]string{"--config", *cfgPath, "--manifest", *manifest, "--results", *resultsRoot, "--date", date}, d); err != nil {
-		return fmt.Errorf("monthly: report: %w", err)
+		return failMonthly(ctx, d, "invalid run: report: "+err.Error(), ratesS, resultsDir)
 	}
 	fmt.Fprintf(d.Stdout, "monthly: strict recall %.3f, false-reject %.3f, seeded-blocked %.3f; results %s\n",
 		sum.RecallStrict.P, sum.FalseReject.P, sum.SeededBlocked.P, resultsDir)
 	return nil
+}
+
+// failMonthly raises one HIGH escalation for an invalid monthly run and
+// returns an error naming reason; a failed escalation is joined to it.
+func failMonthly(ctx context.Context, d evalDeps, reason, rates, resultsDir string) error {
+	msg := fmt.Sprintf("om eval monthly: %s; rates: %s; results %s", reason, rates, resultsDir)
+	out, err := d.X.Run(ctx, "", nil, "gt", "escalate", msg, "-s", "HIGH")
+	failure := fmt.Errorf("monthly: %s", reason)
+	switch {
+	case err != nil:
+		return errors.Join(failure, fmt.Errorf("monthly: escalate: %w", err))
+	case out.Exit != 0:
+		return errors.Join(failure, fmt.Errorf("monthly: escalate exited %d", out.Exit))
+	}
+	return failure
 }
