@@ -29,6 +29,7 @@ func evalMonthly(args []string, d evalDeps) error {
 	repo := fs.String("repo", "", "repo the cases were selected from")
 	resultsRoot := fs.String("results", "", "results root directory")
 	baselinePath := fs.String("baseline", "", "baseline record JSON file")
+	liveOM := fs.String("live-om", "", "absolute path to the town's om, whose version answers for the live reviewer")
 	armList := fs.String("arms", "", "comma-separated extra arms to run alongside the baseline")
 	rebase := fs.Bool("rebase", false, "record this valid run as the baseline, whether or not one exists (one-off hand run)")
 	printPlist := fs.Bool("print-plist", false, "print a launchd plist for the monthly job and exit")
@@ -53,7 +54,7 @@ func evalMonthly(args []string, d evalDeps) error {
 	if filepath.IsAbs(*resultsRoot) {
 		resultsDir = filepath.Join(*resultsRoot, date)
 	}
-	for _, f := range []struct{ name, v string }{{"repo", *repo}, {"results", *resultsRoot}, {"baseline", *baselinePath}} {
+	for _, f := range []struct{ name, v string }{{"repo", *repo}, {"results", *resultsRoot}, {"baseline", *baselinePath}, {"live-om", *liveOM}} {
 		if f.v == "" || !filepath.IsAbs(f.v) {
 			msg := fmt.Sprintf("--%s must be a required absolute path, got %q", f.name, f.v)
 			if *printPlist {
@@ -63,11 +64,22 @@ func evalMonthly(args []string, d evalDeps) error {
 		}
 	}
 	if *printPlist {
-		return monthlyPlist(d, *cfgPath, *manifest, *repo, *resultsRoot, *baselinePath, *armList)
+		return monthlyPlist(d, *cfgPath, *manifest, *repo, *resultsRoot, *baselinePath, *liveOM, *armList)
 	}
 	cfg, err := evalcfg.Load(*cfgPath)
 	if err != nil {
 		return failMonthly(ctx, d, "invalid run: "+err.Error(), "unavailable", resultsDir)
+	}
+	liveVer, err := omrun.OmVersion(ctx, d.X, *liveOM)
+	if err != nil {
+		return failMonthly(ctx, d, "invalid run: live om version: "+err.Error(), "unavailable", resultsDir)
+	}
+	harnessVer, err := omrun.OmVersion(ctx, d.X, cfg.OmBin)
+	if err != nil {
+		return failMonthly(ctx, d, "invalid run: harness om version: "+err.Error(), "unavailable", resultsDir)
+	}
+	if liveVer != harnessVer {
+		return failMonthly(ctx, d, fmt.Sprintf("invalid run: harness om version %q differs from live om version %q", harnessVer, liveVer), "unavailable", resultsDir)
 	}
 	m, err := corpus.Load(*manifest)
 	if err != nil {
@@ -105,7 +117,7 @@ func evalMonthly(args []string, d evalDeps) error {
 	defer os.RemoveAll(scratch)
 	omOpts := omrun.Options{OmBin: cfg.OmBin, Depth: cfg.OmDepth, Threshold: cfg.OmThreshold, Timeout: cfg.OmTimeout(), Now: d.Now}
 	o := runner.Options{
-		Manifest: m, Arms: arms, ResultsRoot: *resultsRoot, Date: date, Parallel: cfg.Parallel,
+		Manifest: m, Arms: arms, ResultsRoot: *resultsRoot, Date: date, Parallel: cfg.Parallel, OmVersion: harnessVer,
 		Materialize: func(ctx context.Context, c corpus.Case) (string, func() error, error) {
 			return corpus.Materialize(ctx, d.X, *repo, scratch, c)
 		},
@@ -192,9 +204,29 @@ func evalMonthly(args []string, d evalDeps) error {
 		}
 		end = "; baseline " + *baselinePath + " unchanged"
 	}
-	fmt.Fprintf(d.Stdout, "monthly: strict recall %.3f, false-reject %.3f, seeded-blocked %.3f; results %s%s\n",
-		sum.RecallStrict.P, sum.FalseReject.P, sum.SeededBlocked.P, resultsDir, end)
+	summaryPath := filepath.Join(*resultsRoot, date, "summary.md")
+	if err := appendMonthlyLimit(summaryPath, monthlyLimit); err != nil {
+		return failMonthly(ctx, d, "invalid run: summary limit: "+err.Error(), ratesS, resultsDir)
+	}
+	fmt.Fprintln(d.Stdout, monthlyLimit)
+	fmt.Fprintf(d.Stdout, "monthly: strict recall %.3f, false-reject %.3f, seeded-blocked %.3f; results %s%s; om %s\n",
+		sum.RecallStrict.P, sum.FalseReject.P, sum.SeededBlocked.P, resultsDir, end, harnessVer)
 	return nil
+}
+
+// monthlyLimit states how the eval arms' claude launcher differs from the live
+// reviewer's; om appends the live read-only tool flags to every claude backend.
+const monthlyLimit = "Limit: om adds the live reviewer's read-only tool flags to this arm's claude backend too; only the launcher differs. These reviews ran this machine's claude with its plan login; the live reviewer runs claude through gt daemon claude-exec with a token file."
+
+// appendMonthlyLimit appends limit to summary.md, separated from the report by
+// a blank line.
+func appendMonthlyLimit(path, limit string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	_, werr := fmt.Fprintf(f, "\n%s\n", limit)
+	return errors.Join(werr, f.Close())
 }
 
 // failMonthly raises one HIGH escalation for an invalid monthly run and
@@ -216,7 +248,7 @@ func failMonthly(ctx context.Context, d evalDeps, reason, rates, resultsDir stri
 // of each month, using the executable path, working directory and environment
 // of this invocation. It never includes --rebase: the recurring job compares
 // against the recorded baseline.
-func monthlyPlist(d evalDeps, cfgPath, manifest, repo, root, baseline, arms string) error {
+func monthlyPlist(d evalDeps, cfgPath, manifest, repo, root, baseline, liveOM, arms string) error {
 	home, path := d.env("HOME"), d.env("PATH")
 	if home == "" || path == "" {
 		return errors.New("monthly: --print-plist requires HOME and PATH in the environment")
@@ -229,7 +261,7 @@ func monthlyPlist(d evalDeps, cfgPath, manifest, repo, root, baseline, arms stri
 	if err != nil {
 		return fmt.Errorf("monthly: --print-plist: working directory: %w", err)
 	}
-	args := []string{exe, "eval", "monthly", "--config", cfgPath, "--manifest", manifest, "--repo", repo, "--results", root, "--baseline", baseline}
+	args := []string{exe, "eval", "monthly", "--config", cfgPath, "--manifest", manifest, "--repo", repo, "--results", root, "--baseline", baseline, "--live-om", liveOM}
 	if arms != "" {
 		args = append(args, "--arms", arms)
 	}

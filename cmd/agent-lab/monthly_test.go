@@ -50,6 +50,7 @@ func (h *harness) storeResult(id, arm string) {
 
 // failU1 makes the fake git fail to add the checkout of case u1.
 func (h *harness) failU1() {
+	base := h.fake.Handler
 	h.fake.Handler = func(c execx.Call) (execx.Output, error) {
 		if c.Name == "gt" {
 			return execx.Output{}, nil
@@ -57,39 +58,62 @@ func (h *harness) failU1() {
 		if c.Name == "git" && len(c.Args) > 2 && c.Args[2] == "worktree" && strings.HasSuffix(c.Args[len(c.Args)-2], "/u1") {
 			return execx.Output{}, errors.New("worktree broke")
 		}
-		return h.handle(c)
+		return base(c)
 	}
 }
 
 // failGt makes the fake gt fail with err or a nonzero exit.
 func (h *harness) failGt(err error, out execx.Output) {
+	base := h.fake.Handler
 	h.fake.Handler = func(c execx.Call) (execx.Output, error) {
 		if c.Name == "gt" {
 			return out, err
 		}
-		return h.handle(c)
+		return base(c)
 	}
 }
 
 func (h *harness) baselinePath() string { return filepath.Join(h.dir, "baseline.json") }
 
+// liveOM is the fake live om path inside the harness temp dir.
+func (h *harness) liveOM() string { return filepath.Join(h.dir, "live-bin", "om") }
+
 func (h *harness) monthlyArgs(extra ...string) []string {
 	return append([]string{"monthly", "--config", h.cfg, "--manifest", h.manifestPath(),
-		"--repo", "/repo", "--results", h.resultsRoot(), "--baseline", h.baselinePath()}, extra...)
+		"--repo", "/repo", "--results", h.resultsRoot(), "--baseline", h.baselinePath(),
+		"--live-om", h.liveOM()}, extra...)
 }
 
-// newMonthlyHarness returns a harness whose fake gt accepts escalations.
-func newMonthlyHarness(t *testing.T) *harness {
+// omVersion is one fake `om version` answer.
+type omVersion struct {
+	out string
+	err error
+}
+
+// monthlyHarness answers `om version` per binary path.
+type monthlyHarness struct {
+	*harness
+	versions map[string]omVersion
+}
+
+// newMonthlyHarness returns a harness whose fake om answers version per path,
+// matching by default, and whose fake gt accepts escalations.
+func newMonthlyHarness(t *testing.T) *monthlyHarness {
 	t.Helper()
 	h := newHarness(t)
+	m := &monthlyHarness{harness: h, versions: map[string]omVersion{"om": {out: "om version 0.9.9\n"}, h.liveOM(): {out: "om version 0.9.9\n"}}}
 	base := h.fake.Handler
 	h.fake.Handler = func(c execx.Call) (execx.Output, error) {
+		if len(c.Args) > 0 && c.Args[0] == "version" {
+			v := m.versions[c.Name]
+			return execx.Output{Stdout: []byte(v.out)}, v.err
+		}
 		if c.Name == "gt" {
 			return execx.Output{}, nil
 		}
 		return base(c)
 	}
-	return h
+	return m
 }
 
 // plistStrings parses a plist with encoding/xml and returns the text of every
@@ -151,12 +175,14 @@ func (h *harness) expect(t *testing.T, args []string, ok bool, want string) {
 	}
 }
 
+func (h *harness) calls() []execx.Call { return h.fake.Calls() }
+
 // checkEscalate asserts the run raised exactly one HIGH escalation whose
 // message carries the rates and results directory.
-func checkEscalate(t *testing.T, h *harness) {
+func checkEscalate(t *testing.T, h interface{ calls() []execx.Call }) {
 	t.Helper()
 	var n int
-	for _, c := range h.fake.Calls() {
+	for _, c := range h.calls() {
 		if c.Name != "gt" {
 			continue
 		}
@@ -189,6 +215,7 @@ func TestEvalMonthly(t *testing.T) {
 		{"repo required and absolute", []string{"--repo", ""}, nil, "--repo must be a required absolute path"},
 		{"results required and absolute", []string{"--results", "rel"}, nil, "--results must be a required absolute path"},
 		{"baseline required and absolute", []string{"--baseline", "rel"}, nil, "--baseline must be a required absolute path"},
+		{"live-om required and absolute", []string{"--live-om", ""}, nil, "--live-om must be a required absolute path"},
 		{"unknown extra arm", []string{"--arms", "nope"}, nil, "unknown arm"},
 		{"runner fails", nil, func(h *harness) { h.mixedManifest(1, 1); h.failU1() }, "runner failed"},
 		{"runner fails before any result", nil, func(h *harness) { h.mixedManifest(0, 1); h.failU1() }, `baseline arm "sonnet" has no results`},
@@ -225,7 +252,7 @@ func TestEvalMonthly(t *testing.T) {
 			if tc.setup == nil {
 				h.mixedManifest(1, 1)
 			} else {
-				tc.setup(h)
+				tc.setup(h.harness)
 			}
 			h.expect(t, h.monthlyArgs(append([]string{"--rebase"}, tc.extra...)...), tc.want == "", tc.want)
 			ok := tc.want == ""
@@ -289,7 +316,7 @@ func TestEvalMonthly(t *testing.T) {
 			before := h.baselineBytes()
 			h.expect(t, h.monthlyArgs(tc.extra...), tc.ok, tc.want)
 			if tc.after != nil {
-				tc.after(t, h)
+				tc.after(t, h.harness)
 				return
 			}
 			if !tc.ok {
@@ -376,9 +403,9 @@ func TestEvalMonthly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		baseline := h.baselinePath()
+		baseline, live := h.baselinePath(), h.liveOM()
 		h.expect(t, []string{"monthly", "--print-plist", "--config", h.cfg, "--manifest", h.manifestPath(),
-			"--repo", "/repo", "--results", h.resultsRoot(), "--baseline", baseline, "--arms", "flash"}, true, "")
+			"--repo", "/repo", "--results", h.resultsRoot(), "--baseline", baseline, "--live-om", live, "--arms", "flash"}, true, "")
 		out := h.stdout.String()
 		for _, w := range []string{
 			"<key>Label</key>\n\t<string>com.agent-lab.eval-monthly</string>",
@@ -396,6 +423,8 @@ func TestEvalMonthly(t *testing.T) {
 			"<string>" + h.resultsRoot() + "</string>",
 			"<string>--baseline</string>",
 			"<string>" + baseline + "</string>",
+			"<string>--live-om</string>",
+			"<string>" + live + "</string>",
 			"<string>--arms</string>",
 			"<string>flash</string>",
 			"<key>WorkingDirectory</key>\n\t<string>" + wd + "</string>",
@@ -467,15 +496,15 @@ func TestEvalMonthly(t *testing.T) {
 	t.Run("print plist XML-escapes every value", func(t *testing.T) {
 		t.Parallel()
 		h := newMonthlyHarness(t)
-		const home, path, repo = "/srv/fixture/a'b&c", "/bin/<x>\"y'&z\r", "/re'po&<x>"
+		const home, path, repo, live = "/srv/fixture/a'b&c", "/bin/<x>\"y'&z\r", "/re'po&<x>", "/li've&<om>"
 		h.d.Getenv = func(k string) string {
 			return map[string]string{"HOME": home, "PATH": path}[k]
 		}
 		h.expect(t, []string{"monthly", "--print-plist", "--config", h.cfg, "--manifest", h.manifestPath(),
-			"--repo", repo, "--results", h.resultsRoot(), "--baseline", h.baselinePath()}, true, "")
+			"--repo", repo, "--results", h.resultsRoot(), "--baseline", h.baselinePath(), "--live-om", live}, true, "")
 		out := h.stdout.String()
 		vals := plistStrings(t, out)
-		for _, want := range []string{home, path, repo} {
+		for _, want := range []string{home, path, repo, live} {
 			found := false
 			for _, v := range vals {
 				if v == want {
@@ -513,4 +542,59 @@ func TestEvalMonthly(t *testing.T) {
 			})
 		}
 	})
+	t.Run("om version match records it and prints the limit", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		h.versions["om"] = omVersion{out: "om version 1.2.3\n"}
+		h.versions[h.liveOM()] = omVersion{out: "om version 1.2.3\n"}
+		h.expect(t, h.monthlyArgs("--rebase"), true, "")
+		rs, err := results.Read(filepath.Join(h.resultsRoot(), "2026-10-11", "sonnet"))
+		if err != nil || len(rs) != 2 {
+			t.Fatalf("results = %d, %v; want 2", len(rs), err)
+		}
+		for _, r := range rs {
+			if r.OmVersion != "1.2.3" {
+				t.Errorf("result %s om_version %q, want 1.2.3", r.CaseID, r.OmVersion)
+			}
+		}
+		out := h.stdout.String()
+		b, err := os.ReadFile(filepath.Join(h.resultsRoot(), "2026-10-11", "summary.md"))
+		if err != nil || !strings.Contains(string(b), monthlyLimit) || !strings.Contains(out, monthlyLimit) {
+			t.Fatalf("summary %q err %v; stdout %q: limit missing", b, err, out)
+		}
+		if i := strings.Index(out, "monthly: strict recall"); i < 0 || !strings.Contains(out[i:], "1.2.3") {
+			t.Errorf("stdout %q lacks the om version on the success line", out)
+		}
+	})
+	for _, tc := range []struct {
+		name, want    string
+		live, harness omVersion
+		both          bool
+	}{
+		{"mismatch", "differs from live om", omVersion{out: "om version 1.2.3\n"}, omVersion{out: "om version 0.9.9\n"}, true},
+		{"live om fails", "live om version", omVersion{err: errors.New("not executable")}, omVersion{out: "om version 0.9.9\n"}, false},
+		{"harness om fails", "harness om version", omVersion{out: "om version 0.9.9\n"}, omVersion{err: errors.New("not executable")}, false},
+	} {
+		t.Run(tc.name+" escalates before any review", func(t *testing.T) {
+			t.Parallel()
+			h := newMonthlyHarness(t)
+			h.mixedManifest(1, 1)
+			h.versions[h.liveOM()], h.versions["om"] = tc.live, tc.harness
+			h.expect(t, h.monthlyArgs("--rebase"), false, tc.want)
+			checkEscalate(t, h)
+			if tc.both {
+				calls := h.fake.Calls()
+				if msg := calls[len(calls)-1].Args[1]; !strings.Contains(msg, "0.9.9") || !strings.Contains(msg, "1.2.3") {
+					t.Errorf("mismatch message %q does not name both versions", msg)
+				}
+			}
+			if len(h.reviewArgs) != 0 {
+				t.Fatalf("%d reviews ran for %s", len(h.reviewArgs), tc.name)
+			}
+			if _, err := os.Stat(h.baselinePath()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("%s wrote the baseline: %v", tc.name, err)
+			}
+		})
+	}
 }
