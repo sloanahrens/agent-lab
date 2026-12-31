@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
@@ -502,5 +503,66 @@ func TestDecideMacro(t *testing.T) {
 				t.Errorf("Decide = %q want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestSeededBlockedRate: a seeded case counts as blocked only when its ok
+// result's verdict is request_changes; a strict catch that approves is still
+// unblocked.
+func TestSeededBlockedRate(t *testing.T) {
+	t.Parallel()
+	cases := []corpus.Case{
+		seeded("blocked", "a.go", 10),
+		seeded("strict-approve", "a.go", 20),
+		seeded("errored", "a.go", 30),
+		unmod("u1", "approve"),
+	}
+	rs := []results.Result{
+		ok("blocked", "mixed", "request_changes", 1, find("a.go", 10)),
+		ok("strict-approve", "mixed", "approve", 1, find("a.go", 20)),
+		fail("errored", "mixed"),
+		ok("u1", "mixed", "approve", 1),
+		ok("blocked", "clean", "request_changes", 1),
+		ok("strict-approve", "clean", "request_changes", 1),
+		ok("errored", "clean", "request_changes", 1),
+		ok("u1", "clean", "approve", 1),
+	}
+	sums, err := Summarise(cases, rs, 3)
+	if err != nil {
+		t.Fatalf("Summarise: %v", err)
+	}
+	if len(sums) != 2 || sums[0].Arm != "clean" || sums[1].Arm != "mixed" {
+		t.Fatalf("summaries = %+v", sums)
+	}
+	clean, mixed := sums[0], sums[1]
+	if clean.SeededBlocked != Wilson(3, 3) || len(clean.Unblocked) != 0 {
+		t.Errorf("clean arm = %+v; want 3/3 blocked and no unblocked cases", clean)
+	}
+	if mixed.SeededBlocked != Wilson(1, 2) {
+		t.Errorf("mixed SeededBlocked = %+v; want %+v", mixed.SeededBlocked, Wilson(1, 2))
+	}
+	if want := []string{"strict-approve"}; !reflect.DeepEqual(mixed.Unblocked, want) {
+		t.Errorf("mixed Unblocked = %v; want %v", mixed.Unblocked, want)
+	}
+	if mixed.RecallStrict != Wilson(2, 2) {
+		t.Errorf("mixed RecallStrict = %+v; want %+v (a strict catch is still a catch)", mixed.RecallStrict, Wilson(2, 2))
+	}
+	out, err := RenderTable(sums, "mixed", nil, nil)
+	if err != nil {
+		t.Fatalf("RenderTable: %v", err)
+	}
+	want := "\n## Seeded defects not blocked\n\n- mixed: strict-approve\n\n## Known limits"
+	if !strings.Contains(out, want) {
+		t.Errorf("table = %q; want %q", out, want)
+	}
+	if strings.Contains(out, "- clean:") {
+		t.Errorf("table = %q; want no line for an all-blocked arm", out)
+	}
+	none, err := RenderTable([]ArmSummary{clean}, "clean", nil, nil)
+	if err != nil {
+		t.Fatalf("RenderTable clean: %v", err)
+	}
+	if strings.Contains(none, "## Seeded defects not blocked") {
+		t.Errorf("table = %q; want no section when no arm has an unblocked case", none)
 	}
 }
