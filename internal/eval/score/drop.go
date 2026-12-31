@@ -1,0 +1,102 @@
+package score
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/sloanahrens/agent-lab/internal/eval/results"
+)
+
+// Drop rule limits: strict recall 0.10 below or false-reject 0.05 above the
+// baseline is a drop; exactly on either line is a drop.
+const (
+	RecallDropLimit      = 0.10
+	FalseRejectRiseLimit = 0.05
+)
+
+// Rates are the monthly run's rates as fractions in [0,1].
+type Rates struct {
+	RecallStrict  float64 `json:"recall_strict"`
+	FalseReject   float64 `json:"false_reject_rate"`
+	SeededBlocked float64 `json:"seeded_blocked_rate"`
+}
+
+// BaselineRecord is the baseline JSON file: date, arm, threshold and rates.
+type BaselineRecord struct {
+	Date      string  `json:"date"`
+	Arm       string  `json:"arm"`
+	Threshold float64 `json:"threshold"`
+	Rates
+}
+
+// Validate rejects an unsafe date or arm, threshold outside (0,1] or rate
+// outside [0,1], and NaN, which the range comparisons would let through.
+func (b BaselineRecord) Validate() error {
+	if !results.SafeName(b.Date) || !results.SafeName(b.Arm) {
+		return fmt.Errorf("baseline: unsafe date %q or arm %q", b.Date, b.Arm)
+	}
+	if b.Threshold != b.Threshold || b.Threshold <= 0 || b.Threshold > 1 {
+		return fmt.Errorf("baseline: threshold %v outside (0,1]", b.Threshold)
+	}
+	names := []string{"recall_strict", "false_reject_rate", "seeded_blocked_rate"}
+	for i, v := range []float64{b.RecallStrict, b.FalseReject, b.SeededBlocked} {
+		if v != v || v < 0 || v > 1 {
+			return fmt.Errorf("baseline: %s %v outside [0,1]", names[i], v)
+		}
+	}
+	return nil
+}
+
+// ReadBaseline reads the baseline file: absent is false and nil; unreadable,
+// malformed, unknown-field or invalid is an error.
+func ReadBaseline(path string) (rec BaselineRecord, exists bool, err error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return BaselineRecord{}, false, nil
+	}
+	if err != nil {
+		return BaselineRecord{}, false, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&rec); err != nil {
+		return BaselineRecord{}, false, fmt.Errorf("baseline %s: %w", path, err)
+	}
+	if err := dec.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
+		return BaselineRecord{}, false, fmt.Errorf("baseline %s: trailing data", path)
+	}
+	if err := rec.Validate(); err != nil {
+		return BaselineRecord{}, false, fmt.Errorf("baseline %s: %w", path, err)
+	}
+	return rec, true, nil
+}
+
+// WriteBaseline validates rec and writes it as JSON.
+func WriteBaseline(path string, rec BaselineRecord) error {
+	if err := rec.Validate(); err != nil {
+		return fmt.Errorf("baseline %s: %w", path, err)
+	}
+	b, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(b, '\n'), 0o644)
+}
+
+// Drop reports whether cur dropped from base and why; reason is empty when
+// there is no drop.
+func Drop(base, cur Rates) (drop bool, reason string) {
+	var parts []string
+	if gap := base.RecallStrict - cur.RecallStrict; gap >= RecallDropLimit-epsilon {
+		parts = append(parts, fmt.Sprintf("strict recall %.3f -> %.3f (down %.3f >= %.2f)", base.RecallStrict, cur.RecallStrict, gap, RecallDropLimit))
+	}
+	if gap := cur.FalseReject - base.FalseReject; gap >= FalseRejectRiseLimit-epsilon {
+		parts = append(parts, fmt.Sprintf("false-reject %.3f -> %.3f (up %.3f >= %.2f)", base.FalseReject, cur.FalseReject, gap, FalseRejectRiseLimit))
+	}
+	return len(parts) > 0, strings.Join(parts, "; ")
+}
