@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
@@ -37,7 +36,7 @@ func evalMonthly(args []string, d evalDeps) error {
 		if errors.Is(err, flag.ErrHelp) {
 			return err
 		}
-		if wantsPlist(args) {
+		if *printPlist {
 			return fmt.Errorf("monthly: --print-plist: %w", err)
 		}
 		dir := ""
@@ -208,26 +207,6 @@ func failMonthly(ctx context.Context, d evalDeps, reason, rates, resultsDir stri
 		return errors.Join(failure, fmt.Errorf("monthly: escalate exited %d", out.Exit))
 	}
 	return failure
-}
-
-// wantsPlist reports whether args ask for --print-plist. It scans the raw
-// arguments because a flag parse error stops flag.Parse before --print-plist
-// may be seen, and a print-plist invocation must not escalate.
-func wantsPlist(args []string) bool {
-	want := false
-	for _, a := range args {
-		name, val, hasVal := strings.Cut(a, "=")
-		if name != "-print-plist" && name != "--print-plist" {
-			continue
-		}
-		if !hasVal {
-			want = true
-			continue
-		}
-		v, err := strconv.ParseBool(val)
-		want = err != nil || v
-	}
-	return want
 }
 
 // monthlyPlist prints a launchd plist that runs the monthly command on day 1

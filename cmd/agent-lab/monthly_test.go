@@ -422,7 +422,6 @@ func TestEvalMonthly(t *testing.T) {
 			want string
 		}{
 			{"bad flag", []string{"--print-plist", "--wat"}, "bad flags"},
-			{"bad flag before print-plist", []string{"--wat", "--print-plist"}, "bad flags"},
 			{"relative results", []string{"--print-plist", "--results", "rel"}, "--results must be a required absolute path"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -438,10 +437,19 @@ func TestEvalMonthly(t *testing.T) {
 			})
 		}
 	})
+	t.Run("print-plist in value position escalates once", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.expect(t, h.monthlyArgs("--repo", "--print-plist", "--wat"), false, "bad flags")
+		checkEscalate(t, h)
+		if h.stdout.Len() != 0 {
+			t.Errorf("failed plist printed output: %q", h.stdout.String())
+		}
+	})
 	t.Run("print plist XML-escapes every value", func(t *testing.T) {
 		t.Parallel()
 		h := newMonthlyHarness(t)
-		const home, path, repo = "/home/a'b&c", "/bin/<x>\"y'&z\r", "/re'po&<x>"
+		const home, path, repo = "/srv/fixture/a'b&c", "/bin/<x>\"y'&z\r", "/re'po&<x>"
 		h.d.Getenv = func(k string) string {
 			return map[string]string{"HOME": home, "PATH": path}[k]
 		}
@@ -471,7 +479,7 @@ func TestEvalMonthly(t *testing.T) {
 			env  map[string]string
 		}{
 			{"missing HOME", map[string]string{"PATH": "/usr/bin"}},
-			{"missing PATH", map[string]string{"HOME": "/home/x"}},
+			{"missing PATH", map[string]string{"HOME": "/srv/fixture/user"}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
