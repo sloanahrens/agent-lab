@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,6 +90,36 @@ func newMonthlyHarness(t *testing.T) *harness {
 		return base(c)
 	}
 	return h
+}
+
+// plistStrings parses a plist with encoding/xml and returns the text of every
+// <string> element.
+func plistStrings(t *testing.T, doc string) []string {
+	t.Helper()
+	dec := xml.NewDecoder(strings.NewReader(doc))
+	var vals []string
+	b := &strings.Builder{}
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return vals
+		}
+		if err != nil {
+			t.Fatalf("plist is not valid XML: %v\n%s", err, doc)
+		}
+		switch e := tok.(type) {
+		case xml.StartElement:
+			if e.Name.Local == "string" {
+				b.Reset()
+			}
+		case xml.CharData:
+			b.Write(e)
+		case xml.EndElement:
+			if e.Name.Local == "string" {
+				vals = append(vals, b.String())
+			}
+		}
+	}
 }
 
 // oldBaseline writes a baseline for the sonnet arm.
@@ -311,5 +343,156 @@ func TestEvalMonthly(t *testing.T) {
 		args[len(args)-1] = filepath.Join(h.dir, "missing", "baseline.json")
 		h.expect(t, args, false, "baseline")
 		checkEscalate(t, h)
+	})
+	t.Run("print plist holds each flag and runs no review", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		home := filepath.Join(h.dir, "home")
+		const path = "/opt/eval/bin:/usr/bin"
+		h.d.Getenv = func(k string) string { return map[string]string{"HOME": home, "PATH": path}[k] }
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		baseline := h.baselinePath()
+		h.expect(t, []string{"monthly", "--print-plist", "--config", h.cfg, "--manifest", h.manifestPath(),
+			"--repo", "/repo", "--results", h.resultsRoot(), "--baseline", baseline, "--arms", "flash"}, true, "")
+		out := h.stdout.String()
+		for _, w := range []string{
+			"<key>Label</key>\n\t<string>com.agent-lab.eval-monthly</string>",
+			"<key>ProgramArguments</key>",
+			"<string>" + exe + "</string>",
+			"<string>eval</string>",
+			"<string>monthly</string>",
+			"<string>--config</string>",
+			"<string>" + h.cfg + "</string>",
+			"<string>--manifest</string>",
+			"<string>" + h.manifestPath() + "</string>",
+			"<string>--repo</string>",
+			"<string>/repo</string>",
+			"<string>--results</string>",
+			"<string>" + h.resultsRoot() + "</string>",
+			"<string>--baseline</string>",
+			"<string>" + baseline + "</string>",
+			"<string>--arms</string>",
+			"<string>flash</string>",
+			"<key>WorkingDirectory</key>\n\t<string>" + wd + "</string>",
+			"<key>EnvironmentVariables</key>",
+			"<key>HOME</key>\n\t\t<string>" + home + "</string>",
+			"<key>PATH</key>\n\t\t<string>" + path + "</string>",
+			"<key>StartCalendarInterval</key>",
+			"<key>Day</key>\n\t\t<integer>1</integer>",
+			"<key>Hour</key>\n\t\t<integer>3</integer>",
+			"<key>Minute</key>\n\t\t<integer>0</integer>",
+		} {
+			if !strings.Contains(out, w) {
+				t.Errorf("plist lacks %q:\n%s", w, out)
+			}
+		}
+		if strings.Contains(out, "--rebase") {
+			t.Errorf("plist holds --rebase:\n%s", out)
+		}
+		if len(h.reviewArgs) != 0 {
+			t.Errorf("%d reviews ran while printing a plist", len(h.reviewArgs))
+		}
+		if len(h.fake.Calls()) != 0 {
+			t.Errorf("printing a plist ran commands: %v", h.fake.Calls())
+		}
+	})
+	t.Run("print plist refuses rebase", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.expect(t, h.monthlyArgs("--print-plist", "--rebase"), false, "--rebase is a one-off hand run")
+		if h.stdout.Len() != 0 {
+			t.Errorf("printed a plist with --rebase: %q", h.stdout.String())
+		}
+		if len(h.fake.Calls()) != 0 {
+			t.Errorf("refused plist ran commands: %v", h.fake.Calls())
+		}
+	})
+	t.Run("print plist failures do not escalate", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name string
+			args []string
+			want string
+		}{
+			{"bad flag", []string{"--print-plist", "--wat"}, "bad flags"},
+			{"relative results", []string{"--print-plist", "--results", "rel"}, "--results must be a required absolute path"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				h := newMonthlyHarness(t)
+				h.expect(t, h.monthlyArgs(tc.args...), false, tc.want)
+				if h.stdout.Len() != 0 {
+					t.Errorf("failed plist printed output: %q", h.stdout.String())
+				}
+				if len(h.fake.Calls()) != 0 {
+					t.Errorf("failed plist ran commands: %v", h.fake.Calls())
+				}
+			})
+		}
+	})
+	t.Run("print-plist in value position escalates once", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.expect(t, h.monthlyArgs("--repo", "--print-plist", "--wat"), false, "bad flags")
+		checkEscalate(t, h)
+		if h.stdout.Len() != 0 {
+			t.Errorf("failed plist printed output: %q", h.stdout.String())
+		}
+	})
+	t.Run("print plist XML-escapes every value", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		const home, path, repo = "/srv/fixture/a'b&c", "/bin/<x>\"y'&z\r", "/re'po&<x>"
+		h.d.Getenv = func(k string) string {
+			return map[string]string{"HOME": home, "PATH": path}[k]
+		}
+		h.expect(t, []string{"monthly", "--print-plist", "--config", h.cfg, "--manifest", h.manifestPath(),
+			"--repo", repo, "--results", h.resultsRoot(), "--baseline", h.baselinePath()}, true, "")
+		out := h.stdout.String()
+		vals := plistStrings(t, out)
+		for _, want := range []string{home, path, repo} {
+			found := false
+			for _, v := range vals {
+				if v == want {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("parsed plist strings %q lack %q", vals, want)
+			}
+		}
+		if strings.Contains(out, repo) {
+			t.Errorf("plist holds the raw path %q unescaped:\n%s", repo, out)
+		}
+	})
+	t.Run("print plist requires HOME and PATH", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name string
+			env  map[string]string
+		}{
+			{"missing HOME", map[string]string{"PATH": "/usr/bin"}},
+			{"missing PATH", map[string]string{"HOME": "/srv/fixture/user"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				h := newMonthlyHarness(t)
+				h.d.Getenv = func(k string) string { return tc.env[k] }
+				h.expect(t, h.monthlyArgs("--print-plist"), false, "requires HOME and PATH")
+				if h.stdout.Len() != 0 {
+					t.Errorf("printed a plist without HOME and PATH: %q", h.stdout.String())
+				}
+				if len(h.fake.Calls()) != 0 {
+					t.Errorf("failed plist ran commands: %v", h.fake.Calls())
+				}
+			})
+		}
 	})
 }
