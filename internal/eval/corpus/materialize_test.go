@@ -264,7 +264,7 @@ func gitT(t *testing.T, dir string, args ...string) string {
 
 func TestMaterializeRealGit(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not on PATH")
+		t.Fatalf("git not on PATH, so nothing here was checked: %v", err)
 	}
 	repo := t.TempDir()
 	gitT(t, repo, "init", "-q")
