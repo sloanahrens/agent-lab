@@ -132,6 +132,24 @@ func evalMonthly(args []string, d evalDeps) error {
 			return omrun.Review(ctx, d.X, c, a, checkout, oo)
 		},
 	}
+	// Refuse before any review: a selected arm with stored results must match a
+	// run.json entry for this model, backend, commit and om version; stored
+	// results nobody recorded are never labeled unknown or reused. Arms with
+	// nothing stored get their entry before the first review.
+	_, record, storedArms, mixed, err := planRun(o)
+	if err != nil {
+		return failMonthly(ctx, d, fmt.Sprintf("invalid run: %v; move %s aside and rerun", err, resultsDir), "unavailable", resultsDir)
+	}
+	now := d.Now()
+	check := append(append([]omrun.Arm{}, storedArms...), mixed...)
+	if err := checkMixed(*resultsRoot, date, cfg, check, d.Commit, harnessVer, now); err != nil {
+		return failMonthly(ctx, d, fmt.Sprintf("invalid run: %v; move %s aside and rerun", err, resultsDir), "unavailable", resultsDir)
+	}
+	if len(record) > 0 {
+		if err := recordRun(*resultsRoot, date, cfg, record, d.Commit, harnessVer, now); err != nil {
+			return failMonthly(ctx, d, fmt.Sprintf("invalid run: %v; move %s aside and rerun", err, resultsDir), "unavailable", resultsDir)
+		}
+	}
 	_, runErr := runner.Run(ctx, o)
 	ratesS := "unavailable"
 	var sum *score.ArmSummary
