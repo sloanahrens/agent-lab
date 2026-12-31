@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,6 +90,36 @@ func newMonthlyHarness(t *testing.T) *harness {
 		return base(c)
 	}
 	return h
+}
+
+// plistStrings parses a plist with encoding/xml and returns the text of every
+// <string> element.
+func plistStrings(t *testing.T, doc string) []string {
+	t.Helper()
+	dec := xml.NewDecoder(strings.NewReader(doc))
+	var vals []string
+	b := &strings.Builder{}
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return vals
+		}
+		if err != nil {
+			t.Fatalf("plist is not valid XML: %v\n%s", err, doc)
+		}
+		switch e := tok.(type) {
+		case xml.StartElement:
+			if e.Name.Local == "string" {
+				b.Reset()
+			}
+		case xml.CharData:
+			b.Write(e)
+		case xml.EndElement:
+			if e.Name.Local == "string" {
+				vals = append(vals, b.String())
+			}
+		}
+	}
 }
 
 // oldBaseline writes a baseline for the sonnet arm.
@@ -328,7 +360,7 @@ func TestEvalMonthly(t *testing.T) {
 		}
 		baseline := h.baselinePath()
 		h.expect(t, []string{"monthly", "--print-plist", "--config", h.cfg, "--manifest", h.manifestPath(),
-			"--repo", "/repo", "--results", h.resultsRoot(), "--baseline", baseline, "--arms", "flash", "--rebase"}, true, "")
+			"--repo", "/repo", "--results", h.resultsRoot(), "--baseline", baseline, "--arms", "flash"}, true, "")
 		out := h.stdout.String()
 		for _, w := range []string{
 			"<key>Label</key>\n\t<string>com.agent-lab.eval-monthly</string>",
@@ -348,7 +380,6 @@ func TestEvalMonthly(t *testing.T) {
 			"<string>" + baseline + "</string>",
 			"<string>--arms</string>",
 			"<string>flash</string>",
-			"<string>--rebase</string>",
 			"<key>WorkingDirectory</key>\n\t<string>" + wd + "</string>",
 			"<key>EnvironmentVariables</key>",
 			"<key>HOME</key>\n\t\t<string>" + home + "</string>",
@@ -362,6 +393,9 @@ func TestEvalMonthly(t *testing.T) {
 				t.Errorf("plist lacks %q:\n%s", w, out)
 			}
 		}
+		if strings.Contains(out, "--rebase") {
+			t.Errorf("plist holds --rebase:\n%s", out)
+		}
 		if len(h.reviewArgs) != 0 {
 			t.Errorf("%d reviews ran while printing a plist", len(h.reviewArgs))
 		}
@@ -369,26 +403,65 @@ func TestEvalMonthly(t *testing.T) {
 			t.Errorf("printing a plist ran commands: %v", h.fake.Calls())
 		}
 	})
+	t.Run("print plist refuses rebase", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.expect(t, h.monthlyArgs("--print-plist", "--rebase"), false, "--rebase is a one-off hand run")
+		if h.stdout.Len() != 0 {
+			t.Errorf("printed a plist with --rebase: %q", h.stdout.String())
+		}
+		if len(h.fake.Calls()) != 0 {
+			t.Errorf("refused plist ran commands: %v", h.fake.Calls())
+		}
+	})
+	t.Run("print plist failures do not escalate", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name string
+			args []string
+			want string
+		}{
+			{"bad flag", []string{"--print-plist", "--wat"}, "bad flags"},
+			{"bad flag before print-plist", []string{"--wat", "--print-plist"}, "bad flags"},
+			{"relative results", []string{"--print-plist", "--results", "rel"}, "--results must be a required absolute path"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				h := newMonthlyHarness(t)
+				h.expect(t, h.monthlyArgs(tc.args...), false, tc.want)
+				if h.stdout.Len() != 0 {
+					t.Errorf("failed plist printed output: %q", h.stdout.String())
+				}
+				if len(h.fake.Calls()) != 0 {
+					t.Errorf("failed plist ran commands: %v", h.fake.Calls())
+				}
+			})
+		}
+	})
 	t.Run("print plist XML-escapes every value", func(t *testing.T) {
 		t.Parallel()
 		h := newMonthlyHarness(t)
+		const home, path, repo = "/home/a'b&c", "/bin/<x>\"y'&z\r", "/re'po&<x>"
 		h.d.Getenv = func(k string) string {
-			return map[string]string{"HOME": "/home/a&b", "PATH": `/bin/<x>"y'`}[k]
+			return map[string]string{"HOME": home, "PATH": path}[k]
 		}
 		h.expect(t, []string{"monthly", "--print-plist", "--config", h.cfg, "--manifest", h.manifestPath(),
-			"--repo", "/re<po&>", "--results", h.resultsRoot(), "--baseline", h.baselinePath()}, true, "")
+			"--repo", repo, "--results", h.resultsRoot(), "--baseline", h.baselinePath()}, true, "")
 		out := h.stdout.String()
-		for _, w := range []string{
-			"<string>/home/a&amp;b</string>",
-			"<string>/bin/&lt;x&gt;&#34;y&#39;</string>",
-			"<string>/re&lt;po&amp;&gt;</string>",
-		} {
-			if !strings.Contains(out, w) {
-				t.Errorf("plist lacks escaped %q:\n%s", w, out)
+		vals := plistStrings(t, out)
+		for _, want := range []string{home, path, repo} {
+			found := false
+			for _, v := range vals {
+				if v == want {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("parsed plist strings %q lack %q", vals, want)
 			}
 		}
-		if strings.Contains(out, "<string>/re<po&></string>") {
-			t.Errorf("plist contains an unescaped value:\n%s", out)
+		if strings.Contains(out, repo) {
+			t.Errorf("plist holds the raw path %q unescaped:\n%s", repo, out)
 		}
 	})
 	t.Run("print plist requires HOME and PATH", func(t *testing.T) {
