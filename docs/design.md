@@ -65,7 +65,7 @@ An arm's backend is a host command outside this repository. The harness reads no
 
 ## 5. Build, test, release
 
-- `make gate` runs `lint` (`go vet` and a gofmt check), then `hygiene`, then `test` (`go test ./... -count=1`). It needs no network.
+- `make gate` runs `lint` (`go vet` and a gofmt check), then `hygiene`, then `test` (`go test ./... -count=1`), then `race` (`go test -race -count=1 ./internal/eval/runner`, the concurrent eval runner). It needs no network.
 - The Forgejo workflow `.forgejo/workflows/gate.yml` runs `make gate` on pushes to `land/**`, the candidate branch the landing worker pushes.
 - The post-land workflow `.forgejo/workflows/post-land.yml` runs `make gate` on `main` after each landing.
 - Nothing is deployed or released from this repository. `make install` only runs `go install ./...`.
