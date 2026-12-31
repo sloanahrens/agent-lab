@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -38,14 +39,39 @@ func (h *harness) mixedManifest(seeded, unmodified int) {
 	}
 }
 
-// storeResult stores an ok result for id under the baseline arm's directory
-// labeled with arm, so the runner skips id and the summary counts it under arm.
-func (h *harness) storeResult(id, arm string) {
+// sonnetEntry is the run.json entry stored sonnet results match: the harness
+// config's model and expanded backend, commit and om version.
+func (h *harness) sonnetEntry() results.RunArm {
+	return results.RunArm{
+		Name: "sonnet", Model: "sonnet", Backend: []string{h.d.Home + "/bin/claude", "-p", "--model", "sonnet"},
+		HarnessCommit: "abc123", OmVersion: "0.9.9", Started: "2026-10-11T12:00:00Z",
+	}
+}
+
+// storeRunEntry writes one run.json entry for the results date.
+func (h *harness) storeRunEntry(e results.RunArm) {
+	h.t.Helper()
+	if err := results.WriteRun(h.resultsRoot(), "2026-10-11", []results.RunArm{e}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// storeResultBare stores an ok result for id with no run.json entry.
+func (h *harness) storeResultBare(id, arm string) {
 	h.t.Helper()
 	r := results.Result{CaseID: id, Arm: arm, Status: results.StatusOK, WallMS: 1, Verdict: results.Verdict{Score: 0.5, Verdict: results.VerdictApprove}}
 	if err := results.Write(filepath.Join(h.resultsRoot(), "2026-10-11", "sonnet"), r, true); err != nil {
 		h.t.Fatal(err)
 	}
+}
+
+// storeResult stores an ok result for id under the baseline arm's directory
+// labeled with arm and the matching sonnet run.json entry, so the runner skips
+// id and the summary counts it under arm.
+func (h *harness) storeResult(id, arm string) {
+	h.t.Helper()
+	h.storeResultBare(id, arm)
+	h.storeRunEntry(h.sonnetEntry())
 }
 
 // failU1 makes the fake git fail to add the checkout of case u1.
@@ -626,4 +652,104 @@ func TestEvalMonthly(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		name string
+		set  func(h *harness)
+		want string
+	}{
+		{"stored results with no run.json", func(*harness) {}, "has stored results but no run.json entry"},
+		{"entry with another om version", func(h *harness) {
+			e := h.sonnetEntry()
+			e.OmVersion = "9.9.9"
+			h.storeRunEntry(e)
+		}, "has stored results but no run.json entry"},
+		{"entry with another backend", func(h *harness) {
+			e := h.sonnetEntry()
+			e.Backend = []string{"/other/claude", "-p"}
+			h.storeRunEntry(e)
+		}, "has stored results but no run.json entry"},
+		{"unreadable run.json", func(h *harness) {
+			h.write(filepath.Join(h.resultsRoot(), "2026-10-11", results.RunFile), "{not json")
+		}, "run record:"},
+		{"unreadable stored result", func(h *harness) {
+			h.write(filepath.Join(h.resultsRoot(), "2026-10-11", "sonnet", "s1.json"), "{")
+		}, "case s1:"},
+		{"unreadable run.json with nothing stored", func(h *harness) {
+			if err := os.RemoveAll(filepath.Join(h.resultsRoot(), "2026-10-11")); err != nil {
+				h.t.Fatal(err)
+			}
+			h.write(filepath.Join(h.resultsRoot(), "2026-10-11", results.RunFile), "{not json")
+		}, "run record:"},
+	} {
+		t.Run(tc.name+" escalates once before any review", func(t *testing.T) {
+			t.Parallel()
+			h := newMonthlyHarness(t)
+			h.mixedManifest(1, 1)
+			h.oldBaseline(0, 0)
+			h.storeResultBare("s1", "sonnet")
+			h.storeResultBare("u1", "sonnet")
+			tc.set(h.harness)
+			dir := filepath.Join(h.resultsRoot(), "2026-10-11")
+			rj := filepath.Join(dir, results.RunFile)
+			beforeBase := h.baselineBytes()
+			beforeRun, beforeErr := os.ReadFile(rj)
+			h.expect(t, h.monthlyArgs(), false, tc.want)
+			if !strings.Contains(h.stderr.String(), "move "+dir+" aside") {
+				t.Errorf("stderr %q does not tell the operator to move %s aside", h.stderr.String(), dir)
+			}
+			checkEscalate(t, h)
+			if len(h.reviewArgs) != 0 {
+				t.Fatalf("%d reviews ran for %s", len(h.reviewArgs), tc.name)
+			}
+			if after := h.baselineBytes(); !bytes.Equal(beforeBase, after) {
+				t.Fatalf("baseline changed for %s: %s", tc.name, after)
+			}
+			afterRun, afterErr := os.ReadFile(rj)
+			if (beforeErr == nil) != (afterErr == nil) || !bytes.Equal(beforeRun, afterRun) {
+				t.Fatalf("run.json changed for %s: %q -> %q", tc.name, beforeRun, afterRun)
+			}
+		})
+	}
+	t.Run("matching entry resumes without re-reviewing the stored case", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		h.storeResult("s1", "sonnet")
+		h.expect(t, h.monthlyArgs("--rebase"), true, "")
+		if len(h.reviewArgs) != 1 {
+			t.Fatalf("%d reviews, want only the unstored case", len(h.reviewArgs))
+		}
+		rs, err := results.Read(filepath.Join(h.resultsRoot(), "2026-10-11", "sonnet"))
+		if err != nil || len(rs) != 2 {
+			t.Fatalf("sonnet results = %d, %v; want 2", len(rs), err)
+		}
+		for _, r := range rs {
+			if r.CaseID == "s1" && r.Verdict.Score != 0.5 {
+				t.Errorf("stored case s1 was re-reviewed: score %v", r.Verdict.Score)
+			}
+		}
+	})
+	t.Run("fresh run writes run.json before the first review", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		base := h.fake.Handler
+		h.fake.Handler = func(c execx.Call) (execx.Output, error) {
+			if c.Name == "om" && len(c.Args) > 0 && c.Args[0] != "version" {
+				rec, found, err := results.ReadRun(h.resultsRoot(), "2026-10-11")
+				if err != nil || !found || len(rec.Arms) != 1 || rec.Arms[0].Name != "sonnet" {
+					t.Errorf("review ran before run.json recorded sonnet: %+v, found %v, err %v", rec, found, err)
+				}
+			}
+			return base(c)
+		}
+		h.expect(t, h.monthlyArgs("--rebase"), true, "")
+		rec, found, err := results.ReadRun(h.resultsRoot(), "2026-10-11")
+		if err != nil || !found || len(rec.Arms) != 1 {
+			t.Fatalf("run.json = %+v, found %v, err %v; want the sonnet entry", rec, found, err)
+		}
+		if want := h.sonnetEntry(); !reflect.DeepEqual(rec.Arms[0], want) {
+			t.Errorf("run.json entry = %+v, want %+v", rec.Arms[0], want)
+		}
+	})
 }
