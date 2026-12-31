@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/results"
@@ -43,10 +44,19 @@ func (b BaselineRecord) Validate() error {
 	if b.Threshold != b.Threshold || b.Threshold <= 0 || b.Threshold > 1 {
 		return fmt.Errorf("baseline: threshold %v outside (0,1]", b.Threshold)
 	}
+	if err := b.Rates.validate(); err != nil {
+		return fmt.Errorf("baseline: %w", err)
+	}
+	return nil
+}
+
+// validate rejects a NaN or a rate outside [0,1]; NaN fails both range
+// comparisons, so it is checked by self-inequality.
+func (r Rates) validate() error {
 	names := []string{"recall_strict", "false_reject_rate", "seeded_blocked_rate"}
-	for i, v := range []float64{b.RecallStrict, b.FalseReject, b.SeededBlocked} {
+	for i, v := range []float64{r.RecallStrict, r.FalseReject, r.SeededBlocked} {
 		if v != v || v < 0 || v > 1 {
-			return fmt.Errorf("baseline: %s %v outside [0,1]", names[i], v)
+			return fmt.Errorf("%s %v outside [0,1]", names[i], v)
 		}
 	}
 	return nil
@@ -76,7 +86,9 @@ func ReadBaseline(path string) (rec BaselineRecord, exists bool, err error) {
 	return rec, true, nil
 }
 
-// WriteBaseline validates rec and writes it as JSON.
+// WriteBaseline validates rec and writes it as JSON. The file is written
+// beside path and renamed into place, so a failed write never leaves a
+// truncated baseline behind.
 func WriteBaseline(path string, rec BaselineRecord) error {
 	if err := rec.Validate(); err != nil {
 		return fmt.Errorf("baseline %s: %w", path, err)
@@ -85,12 +97,43 @@ func WriteBaseline(path string, rec BaselineRecord) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	f, err := os.CreateTemp(filepath.Dir(path), ".baseline-*.tmp")
+	if err != nil {
+		return fmt.Errorf("baseline %s: %w", path, err)
+	}
+	tmp := f.Name()
+	fail := func(err error) error {
+		f.Close()
+		os.Remove(tmp)
+		return fmt.Errorf("baseline %s: %w", path, err)
+	}
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		return fail(err)
+	}
+	if err := f.Chmod(0o644); err != nil {
+		return fail(err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("baseline %s: %w", path, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("baseline %s: %w", path, err)
+	}
+	return nil
 }
 
 // Drop reports whether cur dropped from base and why; reason is empty when
-// there is no drop.
+// there is no drop. Rates that are NaN or outside [0,1] count as a drop so a
+// bad measurement never passes as unchanged.
 func Drop(base, cur Rates) (drop bool, reason string) {
+	if err := base.validate(); err != nil {
+		return true, fmt.Sprintf("invalid baseline rates: %v", err)
+	}
+	if err := cur.validate(); err != nil {
+		return true, fmt.Sprintf("invalid current rates: %v", err)
+	}
 	var parts []string
 	if gap := base.RecallStrict - cur.RecallStrict; gap >= RecallDropLimit-epsilon {
 		parts = append(parts, fmt.Sprintf("strict recall %.3f -> %.3f (down %.3f >= %.2f)", base.RecallStrict, cur.RecallStrict, gap, RecallDropLimit))
