@@ -11,9 +11,10 @@ import (
 // comparison table: a row per summary in the order of sums, the baseline
 // marked, each compared arm carrying its Comparison's recommendation, and
 // costCells' per-review cell (n/a when absent or nil costCells), then the
-// kindTable section when any summary has a per-kind recall. It fails,
-// returning no table and naming the arm, when baseline, a Comparison arm or a
-// costCells key names no summary.
+// kindTable section when any summary has a per-kind recall and the
+// seeded-defects-not-blocked section when any arm has an unblocked seeded
+// case. It fails, returning no table and naming the arm, when baseline, a
+// Comparison arm or a costCells key names no summary.
 func RenderTable(sums []ArmSummary, baseline string, cmp []Comparison, costCells map[string]string) (string, error) {
 	known := make(map[string]bool, len(sums))
 	for _, s := range sums {
@@ -47,6 +48,7 @@ func RenderTable(sums []ArmSummary, baseline string, cmp []Comparison, costCells
 		b.WriteString(ArmRow(s, against, costCells[s.Arm]))
 	}
 	b.WriteString(kindTable(sums))
+	b.WriteString(unblockedSection(sums))
 	b.WriteString("\n## Known limits\n\n")
 	b.WriteString("- There is one review per case per arm, so run-to-run noise is not measured.\n")
 	b.WriteString("- Mutants are synthetic and may not resemble real defects.\n")
@@ -83,5 +85,21 @@ func kindTable(sums []ArmSummary) string {
 		b.WriteString("\n")
 	}
 	b.WriteString("\nThe recall gap of a comparison is the mean of the per-kind gaps over the kinds both arms scored.\n")
+	return b.String()
+}
+
+// unblockedSection is the blank line and seeded-defects-not-blocked section,
+// one line per arm with an unblocked case; "" if no arm has one.
+func unblockedSection(sums []ArmSummary) string {
+	var b strings.Builder
+	for _, s := range sums {
+		if len(s.Unblocked) == 0 {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("\n## Seeded defects not blocked\n\n")
+		}
+		fmt.Fprintf(&b, "- %s: %s\n", strings.ReplaceAll(s.Arm, "|", "/"), strings.Join(s.Unblocked, ", "))
+	}
 	return b.String()
 }

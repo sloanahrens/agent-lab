@@ -22,6 +22,9 @@ import (
 // ChainHalves counts the ok unmodified cases marked ChainHalf and ChainMiss is
 // their request_changes rate; FalseReject excludes them, while Agreement covers
 // every ok unmodified result.
+// SeededBlocked is the share of the arm's ok seeded cases whose verdict is
+// request_changes; Unblocked is the sorted IDs of the ok seeded cases that were
+// not blocked. Error results enter neither.
 type ArmSummary struct {
 	Arm                                               string
 	Seeded, Unmodified                                int
@@ -29,6 +32,8 @@ type ArmSummary struct {
 	Timeouts                                          int
 	TimeoutRate                                       Rate
 	RecallStrict, RecallLoose, FalseReject, Agreement Rate
+	SeededBlocked                                     Rate
+	Unblocked                                         []string
 	ChainHalves                                       int
 	ChainMiss                                         Rate
 	MedianWallMS                                      int64
@@ -90,6 +95,8 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 		sum                        ArmSummary
 		sk, sn, ln, fk, fn, ak, an int
 		ck, cn                     int
+		bk                         int
+		unblocked                  []string
 		walls                      []int64
 		seen                       map[string]bool
 		ops                        map[string]opCount
@@ -138,6 +145,11 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 			if l {
 				a.ln++
 			}
+			if r.Verdict.Verdict == results.VerdictRequestChanges {
+				a.bk++
+			} else {
+				a.unblocked = append(a.unblocked, c.ID)
+			}
 		case corpus.Unmodified:
 			a.sum.Unmodified++
 			if c.ChainHalf {
@@ -171,6 +183,9 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 		s.TimeoutRate = Wilson(s.Timeouts, s.Seeded+s.Unmodified+s.Errors)
 		s.RecallStrict = Wilson(a.sk, a.sn)
 		s.RecallLoose = Wilson(a.ln, a.sn)
+		s.SeededBlocked = Wilson(a.bk, a.sn)
+		sort.Strings(a.unblocked)
+		s.Unblocked = a.unblocked
 		s.FalseReject = Wilson(a.fk, a.fn)
 		s.ChainMiss = Wilson(a.ck, a.cn)
 		s.Agreement = Wilson(a.ak, a.an)

@@ -28,9 +28,13 @@ func columnIndex(t *testing.T, name string) int {
 	return -1
 }
 
+// TestMultiArmRowCells checks every header cell's value. Its Seeded blocked
+// assertion was added during rework, after ArmRow already had the column, so
+// it was not seen failing before the code; it does fail when ArmRow's
+// SeededBlocked and False-reject arguments are swapped.
 func TestMultiArmRowCells(t *testing.T) {
 	s := ArmSummary{Arm: "flash", Seeded: 7, Unmodified: 3, Errors: 2, Missing: 1,
-		RecallStrict: Wilson(8, 10), RecallLoose: Wilson(9, 10), FalseReject: Wilson(1, 5), Agreement: Wilson(4, 5),
+		RecallStrict: Wilson(8, 10), RecallLoose: Wilson(9, 10), SeededBlocked: Wilson(1, 2), FalseReject: Wilson(1, 5), Agreement: Wilson(4, 5),
 		MedianWallMS: 1234}
 	got := cells(t, ArmRow(s, "recommend", "0.0123"))
 	if header := cells(t, strings.SplitN(TableHeader, "\n", 2)[0]); len(got) != len(header) {
@@ -38,6 +42,7 @@ func TestMultiArmRowCells(t *testing.T) {
 	}
 	want := map[string]string{
 		"Arm": "flash", "Recall (strict)": pct(s.RecallStrict), "Recall (loose)": pct(s.RecallLoose),
+		"Seeded blocked":                pct(s.SeededBlocked),
 		"False-reject (ordinary cases)": pct(s.FalseReject), "Chain-half rejects": "n/a", "Agreement": pct(s.Agreement), "Scored (seeded / unmodified)": "7 / 3",
 		"Errors": "2", "Timed out": "n/a", "Missing": "1", "Median wall (ms)": "1234", "Cost per review (USD)": "0.0123", "Against baseline": "recommend",
 	}
