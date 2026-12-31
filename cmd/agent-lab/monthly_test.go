@@ -559,14 +559,43 @@ func TestEvalMonthly(t *testing.T) {
 			}
 		}
 		out := h.stdout.String()
+		const wantLimit = "Limit: om adds the live reviewer's read-only tool flags to this arm's claude backend too; only the launcher differs. These reviews ran this machine's claude with its plan login; the live reviewer runs claude through gt daemon claude-exec with a token file."
 		b, err := os.ReadFile(filepath.Join(h.resultsRoot(), "2026-10-11", "summary.md"))
-		if err != nil || !strings.Contains(string(b), monthlyLimit) || !strings.Contains(out, monthlyLimit) {
+		if err != nil || !strings.Contains(string(b), wantLimit) || !strings.Contains(out, wantLimit) {
 			t.Fatalf("summary %q err %v; stdout %q: limit missing", b, err, out)
 		}
 		if i := strings.Index(out, "monthly: strict recall"); i < 0 || !strings.Contains(out[i:], "1.2.3") {
 			t.Errorf("stdout %q lacks the om version on the success line", out)
 		}
 	})
+	for _, tc := range []struct {
+		name     string
+		existing bool
+	}{
+		{"summary limit append fails with no baseline", false},
+		{"summary limit append fails over an existing baseline", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newMonthlyHarness(t)
+			h.mixedManifest(1, 1)
+			var before []byte
+			if tc.existing {
+				h.oldBaseline(0, 0)
+				before = h.baselineBytes()
+			}
+			h.d.AppendLimit = func(string, string) error { return errors.New("disk full") }
+			h.expect(t, h.monthlyArgs("--rebase"), false, "summary limit")
+			checkEscalate(t, h)
+			if tc.existing {
+				if after := h.baselineBytes(); !bytes.Equal(before, after) {
+					t.Fatalf("baseline changed after a failed limit append: %s", after)
+				}
+			} else if _, err := os.Stat(h.baselinePath()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("failed limit append wrote the baseline: %v", err)
+			}
+		})
+	}
 	for _, tc := range []struct {
 		name, want    string
 		live, harness omVersion
