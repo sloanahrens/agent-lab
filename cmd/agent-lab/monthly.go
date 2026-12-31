@@ -187,6 +187,15 @@ func evalMonthly(args []string, d evalDeps) error {
 	if err := evalReport([]string{"--config", *cfgPath, "--manifest", *manifest, "--results", *resultsRoot, "--date", date}, d); err != nil {
 		return failMonthly(ctx, d, "invalid run: report: "+err.Error(), ratesS, resultsDir)
 	}
+	// Every step that can fail runs before the baseline write, so a failed run
+	// never leaves a new or changed baseline.
+	appendLimit := d.AppendLimit
+	if appendLimit == nil {
+		appendLimit = appendMonthlyLimit
+	}
+	if err := appendLimit(filepath.Join(*resultsRoot, date, "summary.md"), monthlyLimit); err != nil {
+		return failMonthly(ctx, d, "invalid run: summary limit: "+err.Error(), ratesS, resultsDir)
+	}
 	end := ""
 	switch {
 	case !hasBase || *rebase:
@@ -203,10 +212,6 @@ func evalMonthly(args []string, d evalDeps) error {
 			return failMonthly(ctx, d, "drop: "+reason, ratesS, resultsDir)
 		}
 		end = "; baseline " + *baselinePath + " unchanged"
-	}
-	summaryPath := filepath.Join(*resultsRoot, date, "summary.md")
-	if err := appendMonthlyLimit(summaryPath, monthlyLimit); err != nil {
-		return failMonthly(ctx, d, "invalid run: summary limit: "+err.Error(), ratesS, resultsDir)
 	}
 	fmt.Fprintln(d.Stdout, monthlyLimit)
 	fmt.Fprintf(d.Stdout, "monthly: strict recall %.3f, false-reject %.3f, seeded-blocked %.3f; results %s%s; om %s\n",

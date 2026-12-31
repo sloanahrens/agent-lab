@@ -41,6 +41,7 @@ type evalDeps struct {
 	Remove         func(string) error           // removes the corpus progress file; nil means os.Remove
 	ReadFile       func(string) ([]byte, error) // reads a manifest; nil means os.ReadFile
 	ProbeDir       func(string) error           // probes the verify log dir; nil means probeVerifyLogDir
+	AppendLimit    func(string, string) error   // appends the monthly limit to summary.md; nil means appendMonthlyLimit
 	Now            func() time.Time
 	Stdout, Stderr io.Writer
 	Getenv         func(string) string
