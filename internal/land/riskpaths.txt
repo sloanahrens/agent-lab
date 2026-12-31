@@ -9,3 +9,7 @@ internal/eval/execx/**
 internal/eval/omrun/**
 .om.json
 internal/land/riskpaths.txt
+Makefile
+ci/**
+.forgejo/workflows/**
+internal/hygiene/**
