@@ -11,25 +11,39 @@ import (
 func TestDropRule(t *testing.T) {
 	t.Parallel()
 	base := Rates{RecallStrict: 0.80, FalseReject: 0.10, SeededBlocked: 0.90}
+	nan := math.NaN()
 	for _, tc := range []struct {
 		name, mention string
+		base          *Rates
 		cur           Rates
 		drop          bool
 	}{
-		{"unchanged", "", base, false},
-		{"better", "", Rates{RecallStrict: 0.90, FalseReject: 0.05}, false},
-		{"seeded blocked falls", "", Rates{RecallStrict: 0.80, FalseReject: 0.10, SeededBlocked: 0}, false},
-		{"recall 0.09 below", "", Rates{RecallStrict: 0.71, FalseReject: 0.10}, false},
-		{"recall exactly 0.10 below", "strict recall", Rates{RecallStrict: 0.70, FalseReject: 0.10}, true},
-		{"recall 0.11 below", "strict recall", Rates{RecallStrict: 0.69, FalseReject: 0.10}, true},
-		{"false reject 0.04 above", "", Rates{RecallStrict: 0.80, FalseReject: 0.14}, false},
-		{"false reject exactly 0.05 above", "false-reject", Rates{RecallStrict: 0.80, FalseReject: 0.15}, true},
-		{"false reject 0.06 above", "false-reject", Rates{RecallStrict: 0.80, FalseReject: 0.16}, true},
-		{"both limits", "strict recall", Rates{RecallStrict: 0.70, FalseReject: 0.15}, true},
+		{"unchanged", "", nil, base, false},
+		{"better", "", nil, Rates{RecallStrict: 0.90, FalseReject: 0.05}, false},
+		{"seeded blocked falls", "", nil, Rates{RecallStrict: 0.80, FalseReject: 0.10, SeededBlocked: 0}, false},
+		{"recall 0.09 below", "", nil, Rates{RecallStrict: 0.71, FalseReject: 0.10}, false},
+		{"recall exactly 0.10 below", "strict recall", nil, Rates{RecallStrict: 0.70, FalseReject: 0.10}, true},
+		{"recall 0.11 below", "strict recall", nil, Rates{RecallStrict: 0.69, FalseReject: 0.10}, true},
+		{"false reject 0.04 above", "", nil, Rates{RecallStrict: 0.80, FalseReject: 0.14}, false},
+		{"false reject exactly 0.05 above", "false-reject", nil, Rates{RecallStrict: 0.80, FalseReject: 0.15}, true},
+		{"false reject 0.06 above", "false-reject", nil, Rates{RecallStrict: 0.80, FalseReject: 0.16}, true},
+		{"both limits", "strict recall", nil, Rates{RecallStrict: 0.70, FalseReject: 0.15}, true},
+		{"NaN recall", "invalid", nil, Rates{RecallStrict: nan, FalseReject: 0.10}, true},
+		{"NaN false reject", "invalid", nil, Rates{RecallStrict: 0.80, FalseReject: nan}, true},
+		{"NaN seeded blocked", "invalid", nil, Rates{RecallStrict: 0.80, FalseReject: 0.10, SeededBlocked: nan}, true},
+		{"recall above 1", "invalid", nil, Rates{RecallStrict: 1.1, FalseReject: 0.10}, true},
+		{"negative false reject", "invalid", nil, Rates{RecallStrict: 0.80, FalseReject: -0.1}, true},
+		{"seeded blocked above 1", "invalid", nil, Rates{RecallStrict: 0.80, FalseReject: 0.10, SeededBlocked: 1.5}, true},
+		{"NaN baseline recall", "invalid", &Rates{RecallStrict: nan, FalseReject: 0.10}, Rates{RecallStrict: 0.80, FalseReject: 0.10}, true},
+		{"baseline reject above 1", "invalid", &Rates{RecallStrict: 0.80, FalseReject: 1.5}, Rates{RecallStrict: 0.80, FalseReject: 0.10}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			drop, reason := Drop(base, tc.cur)
+			b := base
+			if tc.base != nil {
+				b = *tc.base
+			}
+			drop, reason := Drop(b, tc.cur)
 			if drop != tc.drop || (reason == "") != !drop || !strings.Contains(reason, tc.mention) {
 				t.Fatalf("Drop = %v, %q; want drop %v mentioning %q", drop, reason, tc.drop, tc.mention)
 			}
@@ -58,6 +72,15 @@ func TestDropRuleBaselineFile(t *testing.T) {
 	}
 	if got, exists, err := ReadBaseline(path); err != nil || !exists || got != rec {
 		t.Fatalf("round trip = %+v, %v, %v; want %+v", got, exists, err, rec)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != "baseline.json" {
+		t.Fatalf("after write dir has %v, %v; want only baseline.json (atomic write leaves no temp)", entries, err)
+	}
+	if err := WriteBaseline(path, BaselineRecord{Date: "../x", Arm: "haiku", Threshold: 0.75}); err == nil {
+		t.Fatalf("WriteBaseline accepted an invalid record over an existing file")
+	}
+	if got, exists, err := ReadBaseline(path); err != nil || !exists || got != rec {
+		t.Fatalf("after failed write = %+v, %v, %v; want the old record intact", got, exists, err)
 	}
 	for name, bad := range map[string]BaselineRecord{
 		"unsafe date":       {Date: "../x", Arm: "haiku", Threshold: 0.75},
