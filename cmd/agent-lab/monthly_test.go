@@ -312,4 +312,106 @@ func TestEvalMonthly(t *testing.T) {
 		h.expect(t, args, false, "baseline")
 		checkEscalate(t, h)
 	})
+	t.Run("print plist holds each flag and runs no review", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		home := filepath.Join(h.dir, "home")
+		const path = "/opt/eval/bin:/usr/bin"
+		h.d.Getenv = func(k string) string { return map[string]string{"HOME": home, "PATH": path}[k] }
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		baseline := h.baselinePath()
+		h.expect(t, []string{"monthly", "--print-plist", "--config", h.cfg, "--manifest", h.manifestPath(),
+			"--repo", "/repo", "--results", h.resultsRoot(), "--baseline", baseline, "--arms", "flash", "--rebase"}, true, "")
+		out := h.stdout.String()
+		for _, w := range []string{
+			"<key>Label</key>\n\t<string>com.agent-lab.eval-monthly</string>",
+			"<key>ProgramArguments</key>",
+			"<string>" + exe + "</string>",
+			"<string>eval</string>",
+			"<string>monthly</string>",
+			"<string>--config</string>",
+			"<string>" + h.cfg + "</string>",
+			"<string>--manifest</string>",
+			"<string>" + h.manifestPath() + "</string>",
+			"<string>--repo</string>",
+			"<string>/repo</string>",
+			"<string>--results</string>",
+			"<string>" + h.resultsRoot() + "</string>",
+			"<string>--baseline</string>",
+			"<string>" + baseline + "</string>",
+			"<string>--arms</string>",
+			"<string>flash</string>",
+			"<string>--rebase</string>",
+			"<key>WorkingDirectory</key>\n\t<string>" + wd + "</string>",
+			"<key>EnvironmentVariables</key>",
+			"<key>HOME</key>\n\t\t<string>" + home + "</string>",
+			"<key>PATH</key>\n\t\t<string>" + path + "</string>",
+			"<key>StartCalendarInterval</key>",
+			"<key>Day</key>\n\t\t<integer>1</integer>",
+			"<key>Hour</key>\n\t\t<integer>3</integer>",
+			"<key>Minute</key>\n\t\t<integer>0</integer>",
+		} {
+			if !strings.Contains(out, w) {
+				t.Errorf("plist lacks %q:\n%s", w, out)
+			}
+		}
+		if len(h.reviewArgs) != 0 {
+			t.Errorf("%d reviews ran while printing a plist", len(h.reviewArgs))
+		}
+		if len(h.fake.Calls()) != 0 {
+			t.Errorf("printing a plist ran commands: %v", h.fake.Calls())
+		}
+	})
+	t.Run("print plist XML-escapes every value", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.d.Getenv = func(k string) string {
+			return map[string]string{"HOME": "/home/a&b", "PATH": `/bin/<x>"y'`}[k]
+		}
+		h.expect(t, []string{"monthly", "--print-plist", "--config", h.cfg, "--manifest", h.manifestPath(),
+			"--repo", "/re<po&>", "--results", h.resultsRoot(), "--baseline", h.baselinePath()}, true, "")
+		out := h.stdout.String()
+		for _, w := range []string{
+			"<string>/home/a&amp;b</string>",
+			"<string>/bin/&lt;x&gt;&#34;y&#39;</string>",
+			"<string>/re&lt;po&amp;&gt;</string>",
+		} {
+			if !strings.Contains(out, w) {
+				t.Errorf("plist lacks escaped %q:\n%s", w, out)
+			}
+		}
+		if strings.Contains(out, "<string>/re<po&></string>") {
+			t.Errorf("plist contains an unescaped value:\n%s", out)
+		}
+	})
+	t.Run("print plist requires HOME and PATH", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name string
+			env  map[string]string
+		}{
+			{"missing HOME", map[string]string{"PATH": "/usr/bin"}},
+			{"missing PATH", map[string]string{"HOME": "/home/x"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				h := newMonthlyHarness(t)
+				h.d.Getenv = func(k string) string { return tc.env[k] }
+				h.expect(t, h.monthlyArgs("--print-plist"), false, "requires HOME and PATH")
+				if h.stdout.Len() != 0 {
+					t.Errorf("printed a plist without HOME and PATH: %q", h.stdout.String())
+				}
+				if len(h.fake.Calls()) != 0 {
+					t.Errorf("failed plist ran commands: %v", h.fake.Calls())
+				}
+			})
+		}
+	})
 }

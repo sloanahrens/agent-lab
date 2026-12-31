@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"html"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,7 @@ func evalMonthly(args []string, d evalDeps) error {
 	baselinePath := fs.String("baseline", "", "baseline record JSON file")
 	armList := fs.String("arms", "", "comma-separated extra arms to run alongside the baseline")
 	rebase := fs.Bool("rebase", false, "overwrite an existing baseline record with this valid run")
+	printPlist := fs.Bool("print-plist", false, "print a launchd plist for the monthly job and exit")
 	if err := parseFlags(fs, args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return err
@@ -47,8 +49,15 @@ func evalMonthly(args []string, d evalDeps) error {
 	}
 	for _, f := range []struct{ name, v string }{{"repo", *repo}, {"results", *resultsRoot}, {"baseline", *baselinePath}} {
 		if f.v == "" || !filepath.IsAbs(f.v) {
-			return failMonthly(ctx, d, fmt.Sprintf("--%s must be a required absolute path, got %q", f.name, f.v), "unavailable", resultsDir)
+			msg := fmt.Sprintf("--%s must be a required absolute path, got %q", f.name, f.v)
+			if *printPlist {
+				return fmt.Errorf("monthly: --print-plist: %s", msg)
+			}
+			return failMonthly(ctx, d, msg, "unavailable", resultsDir)
 		}
+	}
+	if *printPlist {
+		return monthlyPlist(d, *cfgPath, *manifest, *repo, *resultsRoot, *baselinePath, *armList, *rebase)
 	}
 	cfg, err := evalcfg.Load(*cfgPath)
 	if err != nil {
@@ -192,4 +201,40 @@ func failMonthly(ctx context.Context, d evalDeps, reason, rates, resultsDir stri
 		return errors.Join(failure, fmt.Errorf("monthly: escalate exited %d", out.Exit))
 	}
 	return failure
+}
+
+// monthlyPlist prints a launchd plist that runs the monthly command on day 1
+// of each month, using the executable path, working directory and environment
+// of this invocation.
+func monthlyPlist(d evalDeps, cfgPath, manifest, repo, root, baseline, arms string, rebase bool) error {
+	home, path := d.env("HOME"), d.env("PATH")
+	if home == "" || path == "" {
+		return errors.New("monthly: --print-plist requires HOME and PATH in the environment")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("monthly: --print-plist: executable: %w", err)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("monthly: --print-plist: working directory: %w", err)
+	}
+	args := []string{exe, "eval", "monthly", "--config", cfgPath, "--manifest", manifest, "--repo", repo, "--results", root, "--baseline", baseline}
+	if arms != "" {
+		args = append(args, "--arms", arms)
+	}
+	if rebase {
+		args = append(args, "--rebase")
+	}
+	var b strings.Builder
+	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n")
+	b.WriteString("\t<key>Label</key>\n\t<string>com.agent-lab.eval-monthly</string>\n\t<key>ProgramArguments</key>\n\t<array>\n")
+	for _, a := range args {
+		fmt.Fprintf(&b, "\t\t<string>%s</string>\n", html.EscapeString(a))
+	}
+	b.WriteString("\t</array>\n")
+	fmt.Fprintf(&b, "\t<key>WorkingDirectory</key>\n\t<string>%s</string>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>HOME</key>\n\t\t<string>%s</string>\n\t\t<key>PATH</key>\n\t\t<string>%s</string>\n\t</dict>\n\t<key>StartCalendarInterval</key>\n\t<dict>\n\t\t<key>Day</key>\n\t\t<integer>1</integer>\n\t\t<key>Hour</key>\n\t\t<integer>3</integer>\n\t\t<key>Minute</key>\n\t\t<integer>0</integer>\n\t</dict>\n</dict>\n</plist>\n",
+		html.EscapeString(wd), html.EscapeString(home), html.EscapeString(path))
+	_, err = fmt.Fprint(d.Stdout, b.String())
+	return err
 }
