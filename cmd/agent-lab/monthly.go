@@ -17,8 +17,9 @@ import (
 	"github.com/sloanahrens/agent-lab/internal/eval/score"
 )
 
-// evalMonthly runs the config's baseline arm over the frozen corpus, writes
-// the report under --results/<date>, and fails unless the run is valid.
+// evalMonthly runs the config's baseline arm (and any --arms) over the frozen
+// corpus, records or compares the baseline record, writes the report under
+// --results/<date>, and fails unless the run is valid.
 func evalMonthly(args []string, d evalDeps) error {
 	ctx := context.Background()
 	fs := d.flags("monthly")
@@ -26,6 +27,9 @@ func evalMonthly(args []string, d evalDeps) error {
 	manifest := fs.String("manifest", defaultManifest, "corpus manifest")
 	repo := fs.String("repo", "", "repo the cases were selected from")
 	resultsRoot := fs.String("results", "", "results root directory")
+	baselinePath := fs.String("baseline", "", "baseline record JSON file")
+	armList := fs.String("arms", "", "comma-separated extra arms to run alongside the baseline")
+	rebase := fs.Bool("rebase", false, "overwrite an existing baseline record with this valid run")
 	if err := parseFlags(fs, args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return err
@@ -41,7 +45,7 @@ func evalMonthly(args []string, d evalDeps) error {
 	if filepath.IsAbs(*resultsRoot) {
 		resultsDir = filepath.Join(*resultsRoot, date)
 	}
-	for _, f := range []struct{ name, v string }{{"repo", *repo}, {"results", *resultsRoot}} {
+	for _, f := range []struct{ name, v string }{{"repo", *repo}, {"results", *resultsRoot}, {"baseline", *baselinePath}} {
 		if f.v == "" || !filepath.IsAbs(f.v) {
 			return failMonthly(ctx, d, fmt.Sprintf("--%s must be a required absolute path, got %q", f.name, f.v), "unavailable", resultsDir)
 		}
@@ -58,9 +62,20 @@ func evalMonthly(args []string, d evalDeps) error {
 	if err != nil {
 		return failMonthly(ctx, d, "invalid run: "+err.Error(), "unavailable", resultsDir)
 	}
-	arms, err := pickArms(all, cfg.Baseline)
+	list := cfg.Baseline
+	if *armList != "" {
+		list += "," + *armList
+	}
+	arms, err := pickArms(all, list)
 	if err != nil {
 		return failMonthly(ctx, d, "invalid run: "+err.Error(), "unavailable", resultsDir)
+	}
+	stored, hasBase, err := score.ReadBaseline(*baselinePath)
+	if err != nil {
+		return failMonthly(ctx, d, "invalid run: baseline: "+err.Error(), "unavailable", resultsDir)
+	}
+	if hasBase && !*rebase && stored.Arm != cfg.Baseline {
+		return failMonthly(ctx, d, fmt.Sprintf("invalid run: baseline %s is for arm %q, config baseline is %q", *baselinePath, stored.Arm, cfg.Baseline), "unavailable", resultsDir)
 	}
 	if err := os.MkdirAll(*resultsRoot, 0o755); err != nil {
 		return failMonthly(ctx, d, "invalid run: results dir: "+err.Error(), "unavailable", resultsDir)
@@ -105,7 +120,9 @@ func evalMonthly(args []string, d evalDeps) error {
 			}
 		}
 	}
+	var rates score.Rates
 	if sum != nil {
+		rates = score.Rates{RecallStrict: sum.RecallStrict.P, FalseReject: sum.FalseReject.P, SeededBlocked: sum.SeededBlocked.P}
 		ratesS = fmt.Sprintf("strict recall %.3f, false-reject %.3f, seeded-blocked %.3f",
 			sum.RecallStrict.P, sum.FalseReject.P, sum.SeededBlocked.P)
 	}
@@ -140,8 +157,25 @@ func evalMonthly(args []string, d evalDeps) error {
 	if err := evalReport([]string{"--config", *cfgPath, "--manifest", *manifest, "--results", *resultsRoot, "--date", date}, d); err != nil {
 		return failMonthly(ctx, d, "invalid run: report: "+err.Error(), ratesS, resultsDir)
 	}
-	fmt.Fprintf(d.Stdout, "monthly: strict recall %.3f, false-reject %.3f, seeded-blocked %.3f; results %s\n",
-		sum.RecallStrict.P, sum.FalseReject.P, sum.SeededBlocked.P, resultsDir)
+	end := ""
+	switch {
+	case !hasBase || *rebase:
+		rec := score.BaselineRecord{Date: date, Arm: cfg.Baseline, Threshold: cfg.OmThreshold, Rates: rates}
+		if err := score.WriteBaseline(*baselinePath, rec); err != nil {
+			return failMonthly(ctx, d, "invalid run: baseline write: "+err.Error(), ratesS, resultsDir)
+		}
+		end = "; wrote baseline " + *baselinePath + ": it is the baseline"
+		if hasBase {
+			end = "; rebased baseline " + *baselinePath
+		}
+	default:
+		if drop, reason := score.Drop(stored.Rates, rates); drop {
+			return failMonthly(ctx, d, "drop: "+reason, ratesS, resultsDir)
+		}
+		end = "; baseline " + *baselinePath + " unchanged"
+	}
+	fmt.Fprintf(d.Stdout, "monthly: strict recall %.3f, false-reject %.3f, seeded-blocked %.3f; results %s%s\n",
+		sum.RecallStrict.P, sum.FalseReject.P, sum.SeededBlocked.P, resultsDir, end)
 	return nil
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
 	"github.com/sloanahrens/agent-lab/internal/eval/execx"
 	"github.com/sloanahrens/agent-lab/internal/eval/results"
+	"github.com/sloanahrens/agent-lab/internal/eval/score"
 )
 
 // mixedManifest saves a manifest with the given counts of seeded and
@@ -67,6 +69,56 @@ func (h *harness) failGt(err error, out execx.Output) {
 	}
 }
 
+func (h *harness) baselinePath() string { return filepath.Join(h.dir, "baseline.json") }
+
+func (h *harness) monthlyArgs(extra ...string) []string {
+	return append([]string{"monthly", "--config", h.cfg, "--manifest", h.manifestPath(),
+		"--repo", "/repo", "--results", h.resultsRoot(), "--baseline", h.baselinePath()}, extra...)
+}
+
+// newMonthlyHarness returns a harness whose fake gt accepts escalations.
+func newMonthlyHarness(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t)
+	base := h.fake.Handler
+	h.fake.Handler = func(c execx.Call) (execx.Output, error) {
+		if c.Name == "gt" {
+			return execx.Output{}, nil
+		}
+		return base(c)
+	}
+	return h
+}
+
+// oldBaseline writes a baseline for the sonnet arm.
+func (h *harness) oldBaseline(recall, falseReject float64) {
+	h.t.Helper()
+	rec := score.BaselineRecord{Date: "2026-09-01", Arm: "sonnet", Threshold: 0.6,
+		Rates: score.Rates{RecallStrict: recall, FalseReject: falseReject}}
+	if err := score.WriteBaseline(h.baselinePath(), rec); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// baselineBytes returns the baseline file's current contents.
+func (h *harness) baselineBytes() []byte {
+	h.t.Helper()
+	b, err := os.ReadFile(h.baselinePath())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return b
+}
+
+// expect runs eval with args and checks the exit code and stderr substring.
+func (h *harness) expect(t *testing.T, args []string, ok bool, want string) {
+	t.Helper()
+	code := h.eval(args...)
+	if (code == 0) != ok || (want != "" && !strings.Contains(h.stderr.String(), want)) {
+		t.Fatalf("exit %d stderr %q; want ok=%v containing %q", code, h.stderr.String(), ok, want)
+	}
+}
+
 // checkEscalate asserts the run raised exactly one HIGH escalation whose
 // message carries the rates and results directory.
 func checkEscalate(t *testing.T, h *harness) {
@@ -104,6 +156,8 @@ func TestEvalMonthly(t *testing.T) {
 		{"empty home", nil, func(h *harness) { h.mixedManifest(1, 1); h.d.Home = "" }, "home directory is empty"},
 		{"repo required and absolute", []string{"--repo", ""}, nil, "--repo must be a required absolute path"},
 		{"results required and absolute", []string{"--results", "rel"}, nil, "--results must be a required absolute path"},
+		{"baseline required and absolute", []string{"--baseline", "rel"}, nil, "--baseline must be a required absolute path"},
+		{"unknown extra arm", []string{"--arms", "nope"}, nil, "unknown arm"},
 		{"runner fails", nil, func(h *harness) { h.mixedManifest(1, 1); h.failU1() }, "runner failed"},
 		{"runner fails before any result", nil, func(h *harness) { h.mixedManifest(0, 1); h.failU1() }, `baseline arm "sonnet" has no results`},
 		{"results cannot be read", nil, func(h *harness) {
@@ -135,27 +189,19 @@ func TestEvalMonthly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h := newHarness(t)
-			base := h.fake.Handler
-			h.fake.Handler = func(c execx.Call) (execx.Output, error) {
-				if c.Name == "gt" {
-					return execx.Output{}, nil
-				}
-				return base(c)
-			}
+			h := newMonthlyHarness(t)
 			if tc.setup == nil {
 				h.mixedManifest(1, 1)
 			} else {
 				tc.setup(h)
 			}
-			args := append([]string{"monthly", "--config", h.cfg, "--manifest", h.manifestPath(), "--repo", "/repo", "--results", h.resultsRoot()}, tc.extra...)
-			code := h.eval(args...)
+			h.expect(t, h.monthlyArgs(tc.extra...), tc.want == "", tc.want)
 			ok := tc.want == ""
-			if (code == 0) != ok || (tc.want != "" && !strings.Contains(h.stderr.String(), tc.want)) {
-				t.Fatalf("exit %d stderr %q; want ok=%v containing %q", code, h.stderr.String(), ok, tc.want)
-			}
 			if !ok {
 				checkEscalate(t, h)
+				if _, err := os.Stat(h.baselinePath()); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("invalid run wrote the baseline: %v", err)
+				}
 				return
 			}
 			if !strings.Contains(h.stdout.String(), "monthly: strict recall 0.000, false-reject 0.000, seeded-blocked 0.000") {
@@ -166,4 +212,104 @@ func TestEvalMonthly(t *testing.T) {
 			}
 		})
 	}
+	t.Run("first run writes the baseline", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		h.expect(t, h.monthlyArgs(), true, "")
+		if !strings.Contains(h.stdout.String(), "it is the baseline") {
+			t.Errorf("stdout %q does not say it is the baseline", h.stdout.String())
+		}
+		rec, exists, err := score.ReadBaseline(h.baselinePath())
+		if err != nil || !exists || rec.Date != "2026-10-11" || rec.Arm != "sonnet" || rec.Threshold != 0.6 {
+			t.Fatalf("baseline = %+v, %v, %v", rec, exists, err)
+		}
+		if _, err := os.Stat(filepath.Join(h.resultsRoot(), "2026-10-11", "flash")); err == nil {
+			t.Error("flash ran without --arms")
+		}
+	})
+	for _, tc := range []struct {
+		name        string
+		recall, rej float64
+		extra       []string
+		omOut       string
+		ok          bool
+		want        string
+		after       func(t *testing.T, h *harness)
+	}{
+		{"pass keeps the baseline", 0, 0, nil, "", true, "", nil},
+		{"rebase replaces the baseline", 0.9, 0, []string{"--rebase"}, "", true, "", func(t *testing.T, h *harness) {
+			if rec, _, err := score.ReadBaseline(h.baselinePath()); err != nil || rec.Date != "2026-10-11" || rec.RecallStrict != 0 {
+				t.Fatalf("rebased baseline = %+v, %v", rec, err)
+			}
+		}},
+		{"drop escalates once and keeps the baseline", 0.9, 0, nil, "", false, "drop: strict recall", nil},
+		{"invalid run leaves the baseline", 0, 0, nil, "not json", false, "invalid run", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newMonthlyHarness(t)
+			h.mixedManifest(1, 1)
+			h.oldBaseline(tc.recall, tc.rej)
+			if tc.omOut != "" {
+				h.omOut = tc.omOut
+			}
+			before := h.baselineBytes()
+			h.expect(t, h.monthlyArgs(tc.extra...), tc.ok, tc.want)
+			if tc.after != nil {
+				tc.after(t, h)
+				return
+			}
+			if !tc.ok {
+				checkEscalate(t, h)
+			}
+			if after := h.baselineBytes(); !bytes.Equal(before, after) {
+				t.Fatalf("baseline changed for %s: %s", tc.name, after)
+			}
+		})
+	}
+	t.Run("wrong arm baseline escalates before any review", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		if err := score.WriteBaseline(h.baselinePath(), score.BaselineRecord{Date: "2026-09-01", Arm: "flash", Threshold: 0.6}); err != nil {
+			t.Fatal(err)
+		}
+		h.expect(t, h.monthlyArgs(), false, `is for arm "flash"`)
+		checkEscalate(t, h)
+		if len(h.reviewArgs) != 0 {
+			t.Fatalf("%d reviews ran for a wrong-arm baseline", len(h.reviewArgs))
+		}
+	})
+	t.Run("arms runs extra arms beside the baseline", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		h.expect(t, h.monthlyArgs("--arms", "flash"), true, "")
+		if rs, err := results.Read(filepath.Join(h.resultsRoot(), "2026-10-11", "flash")); err != nil || len(rs) != 2 {
+			t.Fatalf("flash results = %d, %v; want 2", len(rs), err)
+		}
+	})
+	t.Run("unreadable baseline escalates once", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		if err := os.MkdirAll(h.baselinePath(), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		h.expect(t, h.monthlyArgs(), false, "baseline")
+		checkEscalate(t, h)
+		if len(h.reviewArgs) != 0 {
+			t.Fatalf("%d reviews ran with an unreadable baseline", len(h.reviewArgs))
+		}
+	})
+	t.Run("failed baseline write escalates once", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		args := h.monthlyArgs()
+		args[len(args)-1] = filepath.Join(h.dir, "missing", "baseline.json")
+		h.expect(t, args, false, "baseline")
+		checkEscalate(t, h)
+	})
 }
