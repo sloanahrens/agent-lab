@@ -64,3 +64,12 @@ review).
 Both are human-approved: `corpus` runs as a cluster Job, where `verify_log_dir`
 (`/work` in `config/eval.json`) is writable for `verify_cmd`; `run` runs on the
 host. `corpus` runs `verify_cmd` in scratch worktrees.
+
+The monthly job (`agent-lab eval monthly`) scores the baseline arm against the
+recorded baseline. It needs a native `om` first on `PATH` (not the town wrapper)
+and `--live-om` pointing at the town's `om`, whose `version` answers for the live
+reviewer: the run refuses, escalating, when the two `om version` outputs differ.
+To rebuild the job's `om`: run `<live om> version`, check out the om repo at that
+commit, and run
+`go build -ldflags "-X main.version=<the printed string>" -o <job bin folder>/om ./cmd/om`;
+both `om version` outputs must then be identical.
