@@ -55,7 +55,7 @@ func TestMultiArmTableLimits(t *testing.T) {
 	want := "## Known limits\n\n" +
 		"- There is one review per case per arm, so run-to-run noise is not measured.\n" +
 		"- Mutants are synthetic and may not resemble real defects.\n" +
-		"- Unmodified diffs are not known-clean, so false-reject can overstate real false rejects.\n" +
+		"- Unmodified diffs are not known-clean, so false-reject can overstate real false rejects: in a hand check on 2027-01-01, 3 of 4 changes blocked by all three reviews had a major finding that was true in the code.\n" +
 		"- Agreement favours the production reviewer, whose verdicts are the recorded ones.\n" +
 		"- Cost is a provider balance difference entered by hand; arms with no entry show n/a.\n" +
 		"- A review that timed out (the arm's deadline) has no verdict: it is in no recall, false-reject or agreement rate, so an arm's rates describe the cases it finished; read Timed out beside them, and an arm whose timeout rate passes the bar in `config/eval.json` is ruled out whatever its finished verdicts show.\n" +

@@ -53,7 +53,7 @@ func RenderTable(sums []ArmSummary, baseline string, cmp []Comparison, costCells
 	b.WriteString("\n## Known limits\n\n")
 	b.WriteString("- There is one review per case per arm, so run-to-run noise is not measured.\n")
 	b.WriteString("- Mutants are synthetic and may not resemble real defects.\n")
-	b.WriteString("- Unmodified diffs are not known-clean, so false-reject can overstate real false rejects.\n")
+	b.WriteString("- Unmodified diffs are not known-clean, so false-reject can overstate real false rejects: in a hand check on 2027-01-01, 3 of 4 changes blocked by all three reviews had a major finding that was true in the code.\n")
 	b.WriteString("- Agreement favours the production reviewer, whose verdicts are the recorded ones.\n")
 	b.WriteString("- Cost is a provider balance difference entered by hand; arms with no entry show n/a.\n")
 	b.WriteString("- A review that timed out (the arm's deadline) has no verdict: it is in no recall, false-reject or agreement rate, so an arm's rates describe the cases it finished; read Timed out beside them, and an arm whose timeout rate passes the bar in `config/eval.json` is ruled out whatever its finished verdicts show.\n")
