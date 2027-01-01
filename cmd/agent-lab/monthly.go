@@ -76,16 +76,16 @@ func evalMonthly(args []string, d evalDeps) error {
 	if err != nil {
 		return failMonthly(ctx, d, "invalid run: "+err.Error(), "unavailable", resultsDir)
 	}
-	liveVer, err := omrun.OmVersion(ctx, d.X, *liveOM)
+	liveVer, err := versionRead(ctx, d, *liveOM)
 	if err != nil {
 		return failMonthly(ctx, d, "invalid run: live om version: "+err.Error(), "unavailable", resultsDir)
 	}
-	harnessVer, herr := omrun.OmVersion(ctx, d.X, cfg.OmBin)
+	harnessVer, herr := versionRead(ctx, d, cfg.OmBin)
 	if *omSrc != "" && (herr != nil || harnessVer != liveVer) {
 		if rerr := rebuildOM(ctx, d, *omSrc, liveVer); rerr != nil {
 			return failMonthly(ctx, d, "invalid run: om rebuild: "+rerr.Error(), "unavailable", resultsDir)
 		}
-		harnessVer, herr = omrun.OmVersion(ctx, d.X, cfg.OmBin)
+		harnessVer, herr = versionRead(ctx, d, cfg.OmBin)
 	}
 	if herr != nil {
 		return failMonthly(ctx, d, "invalid run: harness om version: "+herr.Error(), "unavailable", resultsDir)
@@ -264,17 +264,38 @@ func appendMonthlyLimit(path, limit string) error {
 	return errors.Join(werr, f.Close())
 }
 
+// monthlyCallTimeout bounds each monthly om version read and the escalation: a
+// call that does not return within it is handled as that call failing.
+func monthlyCallTimeout(d evalDeps) time.Duration {
+	if d.CallTimeout == 0 {
+		return 2 * time.Minute
+	}
+	return d.CallTimeout
+}
+
+// versionRead reads the version of the om at bin under monthlyCallTimeout.
+func versionRead(ctx context.Context, d evalDeps, bin string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, monthlyCallTimeout(d))
+	defer cancel()
+	return omrun.OmVersion(ctx, d.X, bin)
+}
+
 // failMonthly raises one HIGH escalation for an invalid monthly run and
-// returns an error naming reason; a failed escalation is joined to it.
+// returns an error naming reason; a failed escalation is joined to it, and an
+// escalation that times out says so, since the job's log is then the only record.
 func failMonthly(ctx context.Context, d evalDeps, reason, rates, resultsDir string) error {
 	msg := fmt.Sprintf("om eval monthly: %s; rates: %s; results %s", reason, rates, resultsDir)
 	var env []string
 	if d.env("BD_ACTOR") == "" && d.env("BEADS_ACTOR") == "" {
 		env = []string{"BD_ACTOR=agentlab/eval-monthly"}
 	}
+	ctx, cancel := context.WithTimeout(ctx, monthlyCallTimeout(d))
+	defer cancel()
 	out, err := d.X.Run(ctx, "", env, "gt", "escalate", msg, "-s", "HIGH")
 	failure := fmt.Errorf("monthly: %s", reason)
 	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return errors.Join(failure, fmt.Errorf("monthly: escalate timed out after %s: %w", monthlyCallTimeout(d), err))
 	case err != nil:
 		return errors.Join(failure, fmt.Errorf("monthly: escalate: %w", err))
 	case out.Exit != 0:
