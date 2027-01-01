@@ -3,6 +3,7 @@ package execx
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -74,6 +75,38 @@ func TestOSContextEndIsAnError(t *testing.T) {
 func TestOSMissingBinaryIsAnError(t *testing.T) {
 	if _, err := (OS{}).Run(context.Background(), "", nil, "definitely-not-a-binary-xyz"); err == nil {
 		t.Fatal("want an error for a binary that cannot start")
+	}
+}
+
+func TestOSCommandHasWaitDelay(t *testing.T) {
+	t.Parallel()
+	if got := (OS{}).command(context.Background(), "", nil, "true").WaitDelay; got != 10*time.Second {
+		t.Fatalf("WaitDelay = %v, want 10s", got)
+	}
+}
+
+func TestOutcome(t *testing.T) {
+	t.Parallel()
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	tests := []struct {
+		name    string
+		ctx     context.Context
+		err     error
+		wantErr bool
+	}{
+		{"finished", context.Background(), nil, false},
+		{"pipe held by a child", context.Background(), exec.ErrWaitDelay, false},
+		{"ended context", ended, exec.ErrWaitDelay, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := outcome(tt.ctx, "git", Output{Stdout: []byte("hi\n")}, tt.err)
+			if (err != nil) != tt.wantErr || string(got.Stdout) != "hi\n" {
+				t.Fatalf("outcome() = %q, %v; want error %v", got.Stdout, err, tt.wantErr)
+			}
+		})
 	}
 }
 
