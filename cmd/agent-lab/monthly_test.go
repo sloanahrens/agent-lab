@@ -499,6 +499,8 @@ func TestEvalMonthly(t *testing.T) {
 			"<key>EnvironmentVariables</key>",
 			"<key>HOME</key>\n\t\t<string>" + home + "</string>",
 			"<key>PATH</key>\n\t\t<string>" + path + "</string>",
+			"<key>StandardOutPath</key>\n\t<string>" + filepath.Join(h.resultsRoot(), "monthly.log") + "</string>",
+			"<key>StandardErrorPath</key>\n\t<string>" + filepath.Join(h.resultsRoot(), "monthly.log") + "</string>",
 			"<key>StartCalendarInterval</key>",
 			"<key>Day</key>\n\t\t<integer>1</integer>",
 			"<key>Hour</key>\n\t\t<integer>3</integer>",
@@ -564,15 +566,16 @@ func TestEvalMonthly(t *testing.T) {
 	t.Run("print plist XML-escapes every value", func(t *testing.T) {
 		t.Parallel()
 		h := newMonthlyHarness(t)
-		const home, path, repo, live = "/srv/fixture/a'b&c", "/bin/<x>\"y'&z\r", "/re'po&<x>", "/li've&<om>"
+		const home, path, repo, results, live = "/srv/fixture/a'b&c", "/bin/<x>\"y'&z\r", "/re'po&<x>", "/res'ults&<x>", "/li've&<om>"
 		h.d.Getenv = func(k string) string {
 			return map[string]string{"HOME": home, "PATH": path}[k]
 		}
 		h.expect(t, []string{"monthly", "--print-plist", "--config", h.cfg, "--manifest", h.manifestPath(),
-			"--repo", repo, "--results", h.resultsRoot(), "--baseline", h.baselinePath(), "--live-om", live}, true, "")
+			"--repo", repo, "--results", results, "--baseline", h.baselinePath(), "--live-om", live}, true, "")
 		out := h.stdout.String()
 		vals := plistStrings(t, out)
-		for _, want := range []string{home, path, repo, live} {
+		logPath := results + "/monthly.log"
+		for _, want := range []string{home, path, repo, results, live, logPath} {
 			found := false
 			for _, v := range vals {
 				if v == want {
@@ -585,6 +588,9 @@ func TestEvalMonthly(t *testing.T) {
 		}
 		if strings.Contains(out, repo) {
 			t.Errorf("plist holds the raw path %q unescaped:\n%s", repo, out)
+		}
+		if strings.Contains(out, logPath) {
+			t.Errorf("plist holds the raw log path %q unescaped:\n%s", logPath, out)
 		}
 	})
 	t.Run("print plist requires HOME and PATH", func(t *testing.T) {
