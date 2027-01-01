@@ -6,6 +6,7 @@ package score
 import (
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -25,6 +26,8 @@ import (
 // SeededBlocked is the share of the arm's ok seeded cases whose verdict is
 // request_changes; Unblocked is the sorted IDs of the ok seeded cases that were
 // not blocked. Error results enter neither.
+// FormattingOnly counts the ok seeded cases that are a strict hit only through
+// formatting-only findings, which count toward no recall.
 type ArmSummary struct {
 	Arm                                               string
 	Seeded, Unmodified                                int
@@ -34,6 +37,7 @@ type ArmSummary struct {
 	RecallStrict, RecallLoose, FalseReject, Agreement Rate
 	SeededBlocked                                     Rate
 	Unblocked                                         []string
+	FormattingOnly                                    int
 	ChainHalves                                       int
 	ChainMiss                                         Rate
 	MedianWallMS                                      int64
@@ -47,9 +51,24 @@ func normPath(p string) string {
 	return strings.TrimPrefix(path.Clean(p), "/")
 }
 
-// hit reports whether some finding names the mutated file (loose) and, for
-// strict, also carries a line within tol of the mutated line.
+// whiteSpaceTitle matches a finding title that names whitespace.
+var whiteSpaceTitle = regexp.MustCompile(`(?i)white[- ]?space`)
+
+// formattingOnly reports whether a finding only tidies whitespace: a minor or
+// info finding whose title names it. A major or critical finding never is.
+func formattingOnly(f results.Finding) bool {
+	return (f.Severity == "minor" || f.Severity == "info") && whiteSpaceTitle.MatchString(f.Title)
+}
+
+// hit reports whether some counted finding names the mutated file (loose) and,
+// for strict, also carries a line within tol of the mutated line. Formatting-only
+// findings are not counted.
 func hit(f []results.Finding, m *corpus.MutationRef, tol int) (strict, loose bool) {
+	return locate(slices.DeleteFunc(slices.Clone(f), formattingOnly), m, tol)
+}
+
+// locate is hit over every finding it is given, formatting-only ones included.
+func locate(f []results.Finding, m *corpus.MutationRef, tol int) (strict, loose bool) {
 	file := normPath(m.File)
 	for _, x := range f {
 		if normPath(x.Path) != file {
@@ -132,6 +151,10 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 		case corpus.Seeded:
 			a.sum.Seeded++
 			s, l := hit(r.Verdict.Findings, c.Mutation, toleranceLines)
+			all, _ := locate(r.Verdict.Findings, c.Mutation, toleranceLines)
+			if all && !s {
+				a.sum.FormattingOnly++
+			}
 			a.sn++
 			if s {
 				a.sk++

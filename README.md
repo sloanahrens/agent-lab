@@ -74,6 +74,8 @@ commit, and run
 `go build -ldflags "-X main.version=<the printed string>" -o <job bin folder>/om ./cmd/om`;
 both `om version` outputs must then be identical.
 
+Strict recall no longer counts formatting-only findings. A baseline recorded before that change is higher than a run after it, so the run reports a false drop: do not start the job by hand until the baseline has been re-recorded, and re-record it before the next scheduled run.
+
 `agent-lab eval monthly --print-plist` directs the job's standard output and
 standard error to `monthly.log` directly under the `--results` directory;
 launchd creates no directories, so that directory must already exist (the first
