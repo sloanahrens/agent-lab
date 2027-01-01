@@ -72,7 +72,7 @@ reviewer: the run refuses, escalating, when the two `om version` outputs differ.
 With `--om-src <job folder>/om` given to `--print-plist`, the job rebuilds its
 `om` from the live version when the harness `om` differs: it fetches, checks out
 that commit and builds `om` beside `agent-lab`. Clone the om repo there once:
-`git clone http://forgejo:3000/sloan/organic-mechanic.git <job folder>/om`.
+`git clone <om clone URL> <job folder>/om`. Move the installed job to this change only together with the baseline re-record; until then leave its checkout and binary as they are.
 
 Strict recall no longer counts formatting-only findings. A baseline recorded before that change is higher than a run after it, so the run reports a false drop: do not start the job by hand until the baseline has been re-recorded, and re-record it before the next scheduled run.
 
