@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
 	"github.com/sloanahrens/agent-lab/internal/eval/evalcfg"
@@ -30,6 +32,7 @@ func evalMonthly(args []string, d evalDeps) error {
 	resultsRoot := fs.String("results", "", "results root directory")
 	baselinePath := fs.String("baseline", "", "baseline record JSON file")
 	liveOM := fs.String("live-om", "", "absolute path to the town's om, whose version answers for the live reviewer")
+	omSrc := fs.String("om-src", "", "absolute path to the job's om git clone, rebuilt to the live version when the harness om differs")
 	armList := fs.String("arms", "", "comma-separated extra arms to run alongside the baseline")
 	rebase := fs.Bool("rebase", false, "record this valid run as the baseline, whether or not one exists (one-off hand run)")
 	printPlist := fs.Bool("print-plist", false, "print a launchd plist for the monthly job and exit")
@@ -66,6 +69,9 @@ func evalMonthly(args []string, d evalDeps) error {
 	if *printPlist {
 		return monthlyPlist(d, *cfgPath, *manifest, *repo, *resultsRoot, *baselinePath, *liveOM, *armList)
 	}
+	if *omSrc != "" && !filepath.IsAbs(*omSrc) {
+		return failMonthly(ctx, d, fmt.Sprintf("--om-src must be an absolute path, got %q", *omSrc), "unavailable", resultsDir)
+	}
 	cfg, err := evalcfg.Load(*cfgPath)
 	if err != nil {
 		return failMonthly(ctx, d, "invalid run: "+err.Error(), "unavailable", resultsDir)
@@ -74,9 +80,15 @@ func evalMonthly(args []string, d evalDeps) error {
 	if err != nil {
 		return failMonthly(ctx, d, "invalid run: live om version: "+err.Error(), "unavailable", resultsDir)
 	}
-	harnessVer, err := omrun.OmVersion(ctx, d.X, cfg.OmBin)
-	if err != nil {
-		return failMonthly(ctx, d, "invalid run: harness om version: "+err.Error(), "unavailable", resultsDir)
+	harnessVer, herr := omrun.OmVersion(ctx, d.X, cfg.OmBin)
+	if *omSrc != "" && (herr != nil || harnessVer != liveVer) {
+		if rerr := rebuildOM(ctx, d, *omSrc, liveVer); rerr != nil {
+			return failMonthly(ctx, d, "invalid run: om rebuild: "+rerr.Error(), "unavailable", resultsDir)
+		}
+		harnessVer, herr = omrun.OmVersion(ctx, d.X, cfg.OmBin)
+	}
+	if herr != nil {
+		return failMonthly(ctx, d, "invalid run: harness om version: "+herr.Error(), "unavailable", resultsDir)
 	}
 	if liveVer != harnessVer {
 		return failMonthly(ctx, d, fmt.Sprintf("invalid run: harness om version %q differs from live om version %q", harnessVer, liveVer), "unavailable", resultsDir)
@@ -276,6 +288,46 @@ func failMonthly(ctx context.Context, d evalDeps, reason, rates, resultsDir stri
 		return errors.Join(failure, fmt.Errorf("monthly: escalate exited %d", out.Exit))
 	}
 	return failure
+}
+
+// omVersionSHA matches a full om commit hash: exactly 40 lowercase hex digits,
+// refused before it reaches git.
+var omVersionSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// rebuildOM fetches liveVer in the om clone at omSrc, checks it out detached,
+// and builds om beside agent-lab with that version; errors name the failed step.
+// The three steps share one deadline, d.RebuildTimeout or 10 minutes when zero.
+func rebuildOM(ctx context.Context, d evalDeps, omSrc, liveVer string) error {
+	if !omVersionSHA.MatchString(liveVer) {
+		return fmt.Errorf("version %q is not 40 lowercase hex digits", liveVer)
+	}
+	timeout := d.RebuildTimeout
+	if timeout == 0 {
+		timeout = 10 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	step := func(name, dir string, args ...string) error {
+		out, err := d.X.Run(ctx, dir, nil, args[0], args[1:]...)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if out.Exit != 0 {
+			return fmt.Errorf("%s exited %d", name, out.Exit)
+		}
+		return nil
+	}
+	if err := step("fetch", omSrc, "git", "fetch", "--quiet", "origin"); err != nil {
+		return err
+	}
+	if err := step("checkout", omSrc, "git", "checkout", "--quiet", "--detach", liveVer); err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("build: executable: %w", err)
+	}
+	return step("build", omSrc, "go", "build", "-ldflags", "-X main.version="+liveVer, "-o", filepath.Join(filepath.Dir(exe), "om"), "./cmd/om")
 }
 
 // monthlyPlist prints a launchd plist that runs the monthly command on day 1
