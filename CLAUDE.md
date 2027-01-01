@@ -26,4 +26,4 @@ Go library for agentic capabilities around Gas Town. Read `docs/design.md` (the 
 
 ## Gate
 
-`make gate` (`lint`: vet and a gofmt check, then `hygiene`, then `test`: `go test ./... -count=1`) must pass with no network. The landing gate runs the same command. Write the failing test first.
+`make gate` (`lint`: vet and a gofmt check, then `hygiene`, then `test`: `go test ./... -count=1`, then `race`: `go test -race -count=1 ./internal/eval/runner`) must pass with no network. The landing gate runs the same command. Write the failing test first.
