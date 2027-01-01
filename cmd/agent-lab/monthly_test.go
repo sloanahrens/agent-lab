@@ -225,6 +225,18 @@ func checkEscalate(t *testing.T, h interface{ calls() []execx.Call }) {
 	}
 }
 
+// gtCall returns the one gt invocation the fake recorded.
+func gtCall(t *testing.T, h interface{ calls() []execx.Call }) execx.Call {
+	t.Helper()
+	for _, c := range h.calls() {
+		if c.Name == "gt" {
+			return c
+		}
+	}
+	t.Fatal("no gt call recorded")
+	return execx.Call{}
+}
+
 func TestEvalMonthly(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -294,6 +306,36 @@ func TestEvalMonthly(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(h.resultsRoot(), "2026-10-11", "summary.md")); err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name     string
+		env      map[string]string
+		stderr   string
+		want     string
+		checkEnv bool
+		wantEnv  []string
+	}{
+		{"gt call carries BD_ACTOR when no actor is set", nil, "", "corpus:", true, []string{"BD_ACTOR=agentlab/eval-monthly"}},
+		{"gt call adds no actor when BD_ACTOR is set", map[string]string{"BD_ACTOR": "operator"}, "", "corpus:", true, nil},
+		{"gt call adds no actor when BEADS_ACTOR is set", map[string]string{"BEADS_ACTOR": "operator"}, "", "corpus:", true, nil},
+		{"escalation nonzero exit with stderr shows its tail", nil, "gt: write refused: no actor\n", "escalate exited 1: gt: write refused: no actor", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newMonthlyHarness(t)
+			h.d.Getenv = func(k string) string { return tc.env[k] }
+			h.write(h.manifestPath(), "{")
+			if tc.stderr != "" {
+				h.failGt(nil, execx.Output{Exit: 1, Stderr: []byte(tc.stderr)})
+			}
+			h.expect(t, h.monthlyArgs(), false, tc.want)
+			checkEscalate(t, h)
+			if tc.checkEnv {
+				if env := gtCall(t, h).Env; !reflect.DeepEqual(env, tc.wantEnv) {
+					t.Errorf("gt env = %v, want %v", env, tc.wantEnv)
+				}
 			}
 		})
 	}

@@ -256,12 +256,23 @@ func appendMonthlyLimit(path, limit string) error {
 // returns an error naming reason; a failed escalation is joined to it.
 func failMonthly(ctx context.Context, d evalDeps, reason, rates, resultsDir string) error {
 	msg := fmt.Sprintf("om eval monthly: %s; rates: %s; results %s", reason, rates, resultsDir)
-	out, err := d.X.Run(ctx, "", nil, "gt", "escalate", msg, "-s", "HIGH")
+	var env []string
+	if d.env("BD_ACTOR") == "" && d.env("BEADS_ACTOR") == "" {
+		env = []string{"BD_ACTOR=agentlab/eval-monthly"}
+	}
+	out, err := d.X.Run(ctx, "", env, "gt", "escalate", msg, "-s", "HIGH")
 	failure := fmt.Errorf("monthly: %s", reason)
 	switch {
 	case err != nil:
 		return errors.Join(failure, fmt.Errorf("monthly: escalate: %w", err))
 	case out.Exit != 0:
+		tail := strings.TrimSpace(string(out.Stderr))
+		if len(tail) > 300 {
+			tail = strings.TrimSpace(tail[len(tail)-300:])
+		}
+		if tail != "" {
+			return errors.Join(failure, fmt.Errorf("monthly: escalate exited %d: %s", out.Exit, tail))
+		}
 		return errors.Join(failure, fmt.Errorf("monthly: escalate exited %d", out.Exit))
 	}
 	return failure
