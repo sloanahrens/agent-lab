@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +35,7 @@ func evalMonthly(args []string, d evalDeps) error {
 	liveOM := fs.String("live-om", "", "absolute path to the town's om, whose version answers for the live reviewer")
 	omSrc := fs.String("om-src", "", "absolute path to the job's om git clone, rebuilt to the live version when the harness om differs")
 	armList := fs.String("arms", "", "comma-separated extra arms to run alongside the baseline")
+	repeats := fs.Int("repeats", 3, "reviews per case; each reported rate is the mean over repeats")
 	rebase := fs.Bool("rebase", false, "record this valid run as the baseline, whether or not one exists (one-off hand run)")
 	printPlist := fs.Bool("print-plist", false, "print a launchd plist for the monthly job and exit")
 	if err := parseFlags(fs, args); err != nil {
@@ -57,6 +59,12 @@ func evalMonthly(args []string, d evalDeps) error {
 	if filepath.IsAbs(*resultsRoot) {
 		resultsDir = filepath.Join(*resultsRoot, date)
 	}
+	if *repeats < 1 {
+		if *printPlist {
+			return fmt.Errorf("monthly: --print-plist: --repeats must be at least 1, got %d", *repeats)
+		}
+		return failMonthly(ctx, d, fmt.Sprintf("--repeats must be at least 1, got %d", *repeats), "unavailable", resultsDir)
+	}
 	for _, f := range []struct{ name, v string }{{"repo", *repo}, {"results", *resultsRoot}, {"baseline", *baselinePath}, {"live-om", *liveOM}} {
 		if f.v == "" || !filepath.IsAbs(f.v) {
 			msg := fmt.Sprintf("--%s must be a required absolute path, got %q", f.name, f.v)
@@ -70,7 +78,7 @@ func evalMonthly(args []string, d evalDeps) error {
 		if *omSrc != "" && !filepath.IsAbs(*omSrc) {
 			return fmt.Errorf("monthly: --print-plist: --om-src must be an absolute path, got %q", *omSrc)
 		}
-		return monthlyPlist(d, *cfgPath, *manifest, *repo, *resultsRoot, *baselinePath, *liveOM, *omSrc, *armList)
+		return monthlyPlist(d, *cfgPath, *manifest, *repo, *resultsRoot, *baselinePath, *liveOM, *omSrc, *armList, *repeats)
 	}
 	if *omSrc != "" && !filepath.IsAbs(*omSrc) {
 		return failMonthly(ctx, d, fmt.Sprintf("--om-src must be an absolute path, got %q", *omSrc), "unavailable", resultsDir)
@@ -119,6 +127,12 @@ func evalMonthly(args []string, d evalDeps) error {
 	if hasBase && !*rebase && stored.Arm != cfg.Baseline {
 		return failMonthly(ctx, d, fmt.Sprintf("invalid run: baseline %s is for arm %q, config baseline is %q", *baselinePath, stored.Arm, cfg.Baseline), "unavailable", resultsDir)
 	}
+	if hasBase && !*rebase {
+		sr := max(stored.Repeats, 1)
+		if sr != *repeats {
+			return failMonthly(ctx, d, fmt.Sprintf("invalid run: baseline %s was recorded over %d reviews per case; this run uses %d; re-run with --rebase to record a new baseline", *baselinePath, sr, *repeats), "unavailable", resultsDir)
+		}
+	}
 	if !hasBase && !*rebase {
 		return failMonthly(ctx, d, fmt.Sprintf("invalid run: no baseline at %s; run the monthly command once by hand with --rebase to record one", *baselinePath), "unavailable", resultsDir)
 	}
@@ -147,92 +161,99 @@ func evalMonthly(args []string, d evalDeps) error {
 			return omrun.Review(ctx, d.X, c, a, checkout, oo)
 		},
 	}
-	// Refuse before any review: a selected arm with stored results must match a
-	// run.json entry for this model, backend, commit and om version; stored
-	// results nobody recorded are never labeled unknown or reused. Arms with
-	// nothing stored get their entry before the first review.
-	_, record, storedArms, mixed, err := planRun(o)
-	if err != nil {
-		return failMonthly(ctx, d, fmt.Sprintf("invalid run: %v; move %s aside and rerun", err, resultsDir), "unavailable", resultsDir)
+	// Repeat 1 writes to results/<date>; repeat i from 2 up writes to results/<date>/repeat/<i>.
+	runs := make([]runner.Options, *repeats)
+	for i := range runs {
+		runs[i] = o
+		if i > 0 {
+			runs[i].ResultsRoot, runs[i].Date = filepath.Join(*resultsRoot, date, "repeat"), strconv.Itoa(i+1)
+		}
 	}
 	now := d.Now()
-	check := append(append([]omrun.Arm{}, storedArms...), mixed...)
-	if err := checkMixed(*resultsRoot, date, cfg, check, d.Commit, harnessVer, now); err != nil {
-		return failMonthly(ctx, d, fmt.Sprintf("invalid run: %v; move %s aside and rerun", err, resultsDir), "unavailable", resultsDir)
-	}
-	if len(record) > 0 {
-		if err := recordRun(*resultsRoot, date, cfg, record, d.Commit, harnessVer, now); err != nil {
-			return failMonthly(ctx, d, fmt.Sprintf("invalid run: %v; move %s aside and rerun", err, resultsDir), "unavailable", resultsDir)
-		}
-	}
-	_, runErr := runner.Run(ctx, o)
-	ratesS := "unavailable"
-	var sum *score.ArmSummary
-	rs, readErr := results.ReadDate(*resultsRoot, date)
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return failMonthly(ctx, d, "invalid run: results unreadable: "+readErr.Error(), ratesS, resultsDir)
-	}
-	if readErr == nil {
-		sums, err := score.Summarise(m.Cases, rs, cfg.ToleranceLines)
+	// Plan, check and record every repeat before the first review.
+	for i, oi := range runs {
+		_, record, storedArms, mixed, err := planRun(oi)
 		if err != nil {
-			return failMonthly(ctx, d, "invalid run: summarize: "+err.Error(), ratesS, resultsDir)
+			return failMonthly(ctx, d, fmt.Sprintf("invalid run: repeat %d: %v; move %s aside and rerun", i+1, err, filepath.Join(oi.ResultsRoot, oi.Date)), "unavailable", resultsDir)
 		}
-		for i := range sums {
-			if sums[i].Arm == cfg.Baseline {
-				sum = &sums[i]
+		check := append(append([]omrun.Arm{}, storedArms...), mixed...)
+		if err := checkMixed(oi.ResultsRoot, oi.Date, cfg, check, d.Commit, harnessVer, now); err != nil {
+			return failMonthly(ctx, d, fmt.Sprintf("invalid run: repeat %d: %v; move %s aside and rerun", i+1, err, filepath.Join(oi.ResultsRoot, oi.Date)), "unavailable", resultsDir)
+		}
+		if len(record) > 0 {
+			if err := recordRun(oi.ResultsRoot, oi.Date, cfg, record, d.Commit, harnessVer, now); err != nil {
+				return failMonthly(ctx, d, fmt.Sprintf("invalid run: repeat %d: %v; move %s aside and rerun", i+1, err, filepath.Join(oi.ResultsRoot, oi.Date)), "unavailable", resultsDir)
 			}
 		}
 	}
-	var rates score.Rates
-	if sum != nil {
-		rates = score.Rates{RecallStrict: sum.RecallStrict.P, FalseReject: sum.FalseReject.P, SeededBlocked: sum.SeededBlocked.P}
-		ratesS = fmt.Sprintf("strict recall %.3f, false-reject %.3f, seeded-blocked %.3f",
-			sum.RecallStrict.P, sum.FalseReject.P, sum.SeededBlocked.P)
-	}
-	if sum == nil {
-		if runErr != nil {
-			return failMonthly(ctx, d, fmt.Sprintf("invalid run: runner failed: %v; baseline arm %q has no results under %s", runErr, cfg.Baseline, resultsDir), ratesS, resultsDir)
+	summary := filepath.Join(*resultsRoot, date, "summary.md")
+	lines := []string{fmt.Sprintf("## Monthly rates over %d reviews per case", len(runs)), "", "The tables above are repeat 1 only.", ""}
+	var totals score.Rates
+	for i, oi := range runs {
+		n := i + 1
+		_, runErr := runner.Run(ctx, oi)
+		rs, readErr := results.ReadDate(oi.ResultsRoot, oi.Date)
+		var sum *score.ArmSummary
+		sums, sumErr := score.Summarise(m.Cases, rs, cfg.ToleranceLines)
+		for j := range sums {
+			if sums[j].Arm == cfg.Baseline {
+				sum = &sums[j]
+			}
 		}
-		return failMonthly(ctx, d, fmt.Sprintf("invalid run: baseline arm %q has no results under %s", cfg.Baseline, resultsDir), ratesS, resultsDir)
+		under := filepath.Join(oi.ResultsRoot, oi.Date)
+		var zero []string
+		if sum != nil {
+			for i, k := range []int{sum.RecallStrict.N, sum.FalseReject.N, sum.SeededBlocked.N} {
+				if k == 0 {
+					zero = append(zero, []string{"strict recall", "false-reject", "seeded-blocked"}[i])
+				}
+			}
+		}
+		switch {
+		case readErr != nil && !errors.Is(readErr, os.ErrNotExist):
+			return failMonthly(ctx, d, fmt.Sprintf("invalid run: repeat %d: results unreadable: %v", n, readErr), "unavailable", resultsDir)
+		case sumErr != nil:
+			return failMonthly(ctx, d, fmt.Sprintf("invalid run: summarize: repeat %d: %v", n, sumErr), "unavailable", resultsDir)
+		case sum == nil && runErr != nil:
+			return failMonthly(ctx, d, fmt.Sprintf("invalid run: repeat %d: runner failed: %v; baseline arm %q has no results under %s", n, runErr, cfg.Baseline, under), "unavailable", resultsDir)
+		case sum == nil:
+			return failMonthly(ctx, d, fmt.Sprintf("invalid run: repeat %d: baseline arm %q has no results under %s", n, cfg.Baseline, under), "unavailable", resultsDir)
+		case runErr != nil:
+			return failMonthly(ctx, d, fmt.Sprintf("invalid run: repeat %d: runner failed: %v", n, runErr), "unavailable", resultsDir)
+		case sum.Missing > 0:
+			return failMonthly(ctx, d, fmt.Sprintf("invalid run: repeat %d: %d case(s) missing for baseline arm %q", n, sum.Missing, cfg.Baseline), "unavailable", resultsDir)
+		case float64(sum.Errors)/float64(len(m.Cases)) > cfg.Bar.MaxTimeoutRate+1e-9:
+			return failMonthly(ctx, d, fmt.Sprintf("invalid run: repeat %d: %d errors of %d cases (%.3f) exceed max_timeout_rate %.3f", n, sum.Errors, len(m.Cases), float64(sum.Errors)/float64(len(m.Cases)), cfg.Bar.MaxTimeoutRate), "unavailable", resultsDir)
+		case len(zero) > 0:
+			return failMonthly(ctx, d, fmt.Sprintf("invalid run: repeat %d: rate over zero cases: %s", n, strings.Join(zero, ", ")), "unavailable", resultsDir)
+		}
+		lines = append(lines, fmt.Sprintf("- repeat %d: strict recall %.3f, false-reject %.3f, seeded-blocked %.3f", n, sum.RecallStrict.P, sum.FalseReject.P, sum.SeededBlocked.P))
+		totals.RecallStrict += sum.RecallStrict.P
+		totals.FalseReject += sum.FalseReject.P
+		totals.SeededBlocked += sum.SeededBlocked.P
 	}
-	if runErr != nil {
-		return failMonthly(ctx, d, fmt.Sprintf("invalid run: runner failed: %v", runErr), ratesS, resultsDir)
-	}
-	if sum.Missing > 0 {
-		return failMonthly(ctx, d, fmt.Sprintf("invalid run: %d case(s) missing for baseline arm %q", sum.Missing, cfg.Baseline), ratesS, resultsDir)
-	}
-	if rate := float64(sum.Errors) / float64(len(m.Cases)); rate > cfg.Bar.MaxTimeoutRate+1e-9 {
-		return failMonthly(ctx, d, fmt.Sprintf("invalid run: %d errors of %d cases (%.3f) exceed max_timeout_rate %.3f", sum.Errors, len(m.Cases), rate, cfg.Bar.MaxTimeoutRate), ratesS, resultsDir)
-	}
-	var zero []string
-	if sum.RecallStrict.N == 0 {
-		zero = append(zero, "strict recall")
-	}
-	if sum.FalseReject.N == 0 {
-		zero = append(zero, "false-reject")
-	}
-	if sum.SeededBlocked.N == 0 {
-		zero = append(zero, "seeded-blocked")
-	}
-	if len(zero) > 0 {
-		return failMonthly(ctx, d, "invalid run: rate over zero cases: "+strings.Join(zero, ", "), ratesS, resultsDir)
-	}
+	rates := score.Rates{RecallStrict: totals.RecallStrict / float64(len(runs)), FalseReject: totals.FalseReject / float64(len(runs)), SeededBlocked: totals.SeededBlocked / float64(len(runs))}
+	ratesS := fmt.Sprintf("strict recall %.3f, false-reject %.3f, seeded-blocked %.3f", rates.RecallStrict, rates.FalseReject, rates.SeededBlocked)
 	if err := evalReport([]string{"--config", *cfgPath, "--manifest", *manifest, "--results", *resultsRoot, "--date", date}, d); err != nil {
 		return failMonthly(ctx, d, "invalid run: report: "+err.Error(), ratesS, resultsDir)
 	}
 	// Every step that can fail runs before the baseline write, so a failed run
 	// never leaves a new or changed baseline.
+	lines = append(lines, fmt.Sprintf("- mean: strict recall %.3f, false-reject %.3f, seeded-blocked %.3f", rates.RecallStrict, rates.FalseReject, rates.SeededBlocked))
+	if err := appendMonthlyLimit(summary, strings.Join(lines, "\n")); err != nil {
+		return failMonthly(ctx, d, "invalid run: summary rates: "+err.Error(), ratesS, resultsDir)
+	}
 	appendLimit := d.AppendLimit
 	if appendLimit == nil {
 		appendLimit = appendMonthlyLimit
 	}
-	if err := appendLimit(filepath.Join(*resultsRoot, date, "summary.md"), monthlyLimit); err != nil {
+	if err := appendLimit(summary, monthlyLimit); err != nil {
 		return failMonthly(ctx, d, "invalid run: summary limit: "+err.Error(), ratesS, resultsDir)
 	}
 	end := ""
 	switch {
 	case !hasBase || *rebase:
-		rec := score.BaselineRecord{Date: date, Arm: cfg.Baseline, Threshold: cfg.OmThreshold, Rates: rates}
+		rec := score.BaselineRecord{Date: date, Arm: cfg.Baseline, Threshold: cfg.OmThreshold, Repeats: *repeats, Rates: rates}
 		if err := score.WriteBaseline(*baselinePath, rec); err != nil {
 			return failMonthly(ctx, d, "invalid run: baseline write: "+err.Error(), ratesS, resultsDir)
 		}
@@ -248,7 +269,7 @@ func evalMonthly(args []string, d evalDeps) error {
 	}
 	fmt.Fprintln(d.Stdout, monthlyLimit)
 	fmt.Fprintf(d.Stdout, "monthly: strict recall %.3f, false-reject %.3f, seeded-blocked %.3f; results %s%s; om %s\n",
-		sum.RecallStrict.P, sum.FalseReject.P, sum.SeededBlocked.P, resultsDir, end, harnessVer)
+		rates.RecallStrict, rates.FalseReject, rates.SeededBlocked, resultsDir, end, harnessVer)
 	return nil
 }
 
@@ -358,7 +379,7 @@ func rebuildOM(ctx context.Context, d evalDeps, omSrc, liveVer string) error {
 // of each month, using the executable path, working directory and environment
 // of this invocation. It never includes --rebase: the recurring job compares
 // against the recorded baseline.
-func monthlyPlist(d evalDeps, cfgPath, manifest, repo, root, baseline, liveOM, omSrc, arms string) error {
+func monthlyPlist(d evalDeps, cfgPath, manifest, repo, root, baseline, liveOM, omSrc, arms string, repeats int) error {
 	home, path := d.env("HOME"), d.env("PATH")
 	if home == "" || path == "" {
 		return errors.New("monthly: --print-plist requires HOME and PATH in the environment")
@@ -371,7 +392,7 @@ func monthlyPlist(d evalDeps, cfgPath, manifest, repo, root, baseline, liveOM, o
 	if err != nil {
 		return fmt.Errorf("monthly: --print-plist: working directory: %w", err)
 	}
-	args := []string{exe, "eval", "monthly", "--config", cfgPath, "--manifest", manifest, "--repo", repo, "--results", root, "--baseline", baseline, "--live-om", liveOM}
+	args := []string{exe, "eval", "monthly", "--config", cfgPath, "--manifest", manifest, "--repo", repo, "--results", root, "--baseline", baseline, "--live-om", liveOM, "--repeats", strconv.Itoa(repeats)}
 	if omSrc != "" {
 		args = append(args, "--om-src", omSrc)
 	}
