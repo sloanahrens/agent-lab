@@ -1120,3 +1120,29 @@ func TestEvalMonthly(t *testing.T) {
 		}
 	})
 }
+
+func TestMonthlyLocatedInMutatedFunction(t *testing.T) {
+	t.Parallel()
+	const req = `{"score":0.3,"verdict":"request_changes","findings":[{"id":"f","severity":"major","path":"pkg/x.go","line":10,"title":"t"}]}`
+	for _, tc := range []struct {
+		setup func(h *monthlyHarness)
+		args  []string
+		want  [2]string
+	}{
+		{func(h *monthlyHarness) { h.omOut = req }, []string{"--rebase"}, [2]string{"\n## Located in the mutated function\n\n- sonnet: 1.000 (1/1)\n\n## Known limits", "- mean located in the mutated function: 1.000"}},
+		{func(h *monthlyHarness) { h.storeResult("s1", "sonnet"); h.storeResult("u1", "sonnet") },
+			[]string{"--rebase", "--repeats=1"}, [2]string{"- sonnet: n/a\n\n## Known limits", "- mean located in the mutated function: n/a"}},
+	} {
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		tc.setup(h)
+		h.expect(t, h.monthlyArgs(tc.args...), true, "")
+		b, err := os.ReadFile(filepath.Join(h.resultsRoot(), "2026-10-11", "summary.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if md := string(b); !strings.Contains(md, tc.want[0]) || !strings.Contains(md, tc.want[1]) {
+			t.Errorf("summary lacks %v:\n%s", tc.want, md)
+		}
+	}
+}

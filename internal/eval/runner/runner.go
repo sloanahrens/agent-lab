@@ -7,6 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"sync"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
@@ -244,6 +248,12 @@ func (r *run) review(ctx context.Context, c corpus.Case) (cleanup func() error, 
 	if err != nil {
 		return nil, fmt.Errorf("materialize: %w", err)
 	}
+	var mf *results.MutatedFunc
+	if c.Kind == corpus.Seeded {
+		if mf, err = mutatedFunc(checkout, c.Mutation); err != nil {
+			o.logf("case %s: mutated function not recorded: %v", c.ID, err)
+		}
+	}
 	for _, w := range work {
 		if ctx.Err() != nil {
 			return cleanup, nil
@@ -256,6 +266,7 @@ func (r *run) review(ctx context.Context, c corpus.Case) (cleanup func() error, 
 			return cleanup, fmt.Errorf("arm %s: reviewer returned a result for %s/%s", w.arm.Name, res.CaseID, res.Arm)
 		}
 		res.OmVersion = o.OmVersion
+		res.MutatedFunc = mf
 		if err := results.Write(w.dir, res, w.overwrite || o.Force); err != nil {
 			return cleanup, fmt.Errorf("arm %s: %w", w.arm.Name, err)
 		}
@@ -267,4 +278,24 @@ func (r *run) review(ctx context.Context, c corpus.Case) (cleanup func() error, 
 		o.logf("case %s arm %s: %s", c.ID, w.arm.Name, res.Status)
 	}
 	return cleanup, nil
+}
+
+// mutatedFunc returns the line range of the top-level function containing mu.Line, doc excluded.
+func mutatedFunc(checkout string, mu *corpus.MutationRef) (*results.MutatedFunc, error) {
+	if !filepath.IsLocal(mu.File) {
+		return nil, fmt.Errorf("mutation file %q is outside the checkout", mu.File)
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filepath.Join(checkout, filepath.FromSlash(mu.File)), nil, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok {
+			if start, end := fset.Position(fd.Pos()).Line, fset.Position(fd.End()).Line; start <= mu.Line && mu.Line <= end {
+				return &results.MutatedFunc{Start: start, End: end}, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("no top-level function contains line %d", mu.Line)
 }

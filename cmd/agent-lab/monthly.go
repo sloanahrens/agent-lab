@@ -189,6 +189,8 @@ func evalMonthly(args []string, d evalDeps) error {
 	summary := filepath.Join(*resultsRoot, date, "summary.md")
 	lines := []string{fmt.Sprintf("## Monthly rates over %d reviews per case", len(runs)), "", "The tables above are repeat 1 only.", ""}
 	var totals score.Rates
+	var locatedSum float64
+	var locatedN int
 	for i, oi := range runs {
 		n := i + 1
 		_, runErr := runner.Run(ctx, oi)
@@ -231,6 +233,10 @@ func evalMonthly(args []string, d evalDeps) error {
 		totals.RecallStrict += sum.RecallStrict.P
 		totals.FalseReject += sum.FalseReject.P
 		totals.SeededBlocked += sum.SeededBlocked.P
+		if r := sum.LocatedInMutatedFunc; r.N > 0 {
+			locatedSum += r.P
+			locatedN++
+		}
 	}
 	rates := score.Rates{RecallStrict: totals.RecallStrict / float64(len(runs)), FalseReject: totals.FalseReject / float64(len(runs)), SeededBlocked: totals.SeededBlocked / float64(len(runs))}
 	ratesS := fmt.Sprintf("strict recall %.3f, false-reject %.3f, seeded-blocked %.3f", rates.RecallStrict, rates.FalseReject, rates.SeededBlocked)
@@ -240,6 +246,11 @@ func evalMonthly(args []string, d evalDeps) error {
 	// Every step that can fail runs before the baseline write, so a failed run
 	// never leaves a new or changed baseline.
 	lines = append(lines, fmt.Sprintf("- mean: strict recall %.3f, false-reject %.3f, seeded-blocked %.3f", rates.RecallStrict, rates.FalseReject, rates.SeededBlocked))
+	locatedMean := "n/a"
+	if locatedN > 0 {
+		locatedMean = fmt.Sprintf("%.3f", locatedSum/float64(locatedN))
+	}
+	lines = append(lines, "- mean located in the mutated function: "+locatedMean)
 	if err := appendMonthlyLimit(summary, strings.Join(lines, "\n")); err != nil {
 		return failMonthly(ctx, d, "invalid run: summary rates: "+err.Error(), ratesS, resultsDir)
 	}

@@ -630,3 +630,40 @@ func TestFormattingOnlySection(t *testing.T) {
 		t.Errorf("table = %q, %v; want no section without a count", none, err)
 	}
 }
+
+func TestLocatedInMutatedFunction(t *testing.T) {
+	t.Parallel()
+	rng := &results.MutatedFunc{Start: 5, End: 20}
+	check := func(name string, f results.Finding, mf *results.MutatedFunc, tol, k, n int) {
+		r := ok("c", "s", "request_changes", 1, f)
+		r.MutatedFunc = mf
+		if got := one(t, []corpus.Case{seeded("c", "a.go", 10)}, []results.Result{r}, tol).LocatedInMutatedFunc; got.K != k || got.N != n {
+			t.Errorf("%s: %d/%d; want %d/%d", name, got.K, got.N, k, n)
+		}
+	}
+	check("in range", find("a.go", 5), &results.MutatedFunc{Start: 5, End: 5}, 0, 1, 1)
+	check("before", find("a.go", 4), &results.MutatedFunc{Start: 5, End: 5}, 0, 0, 1)
+	check("after", find("a.go", 6), &results.MutatedFunc{Start: 5, End: 5}, 0, 0, 1)
+	check("formatting-only", results.Finding{Severity: "minor", Path: "a.go", Line: 15, Title: "Whitespace-only line"}, rng, 0, 0, 1)
+	check("no line", find("a.go", 0), rng, 0, 0, 1)
+	check("other file", find("b.go", 15), rng, 0, 0, 1)
+	check("strict outside range", find("a.go", 12), &results.MutatedFunc{Start: 9, End: 11}, 3, 1, 1)
+	r1, r2 := ok("c1", "s", "request_changes", 1, find("a.go", 19)), ok("c2", "s", "request_changes", 1, find("a.go", 25))
+	r1.MutatedFunc, r2.MutatedFunc = rng, rng
+	cases := []corpus.Case{seeded("c1", "a.go", 10), seeded("c2", "a.go", 10), seeded("c3", "a.go", 10), seeded("c4", "a.go", 10)}
+	r3, r4 := ok("c3", "s", "request_changes", 1, find("a.go", 10)), fail("c4", "s")
+	r4.MutatedFunc = rng
+	sums, err := Summarise(cases, []results.Result{r1, r2, r3, r4}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := sums[0]; a.LocatedInMutatedFunc != Wilson(1, 2) || a.RecallStrict != Wilson(1, 3) {
+		t.Errorf("located %+v strict %+v; want 1/2 and strict 1/3", a.LocatedInMutatedFunc, a.RecallStrict)
+	}
+	for _, mf := range []*results.MutatedFunc{{Start: 0, End: 5}, {Start: 6, End: 5}} {
+		bad := results.Result{CaseID: "c", Arm: "s", Status: results.StatusOK, Verdict: results.Verdict{Score: 0.5, Verdict: "request_changes"}, MutatedFunc: mf}
+		if _, err := Summarise([]corpus.Case{seeded("c", "a.go", 10)}, []results.Result{bad}, 0); err == nil || !strings.Contains(err.Error(), "mutated_func") {
+			t.Errorf("invalid range %+v: err = %v", mf, err)
+		}
+	}
+}

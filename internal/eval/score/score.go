@@ -28,6 +28,7 @@ import (
 // not blocked. Error results enter neither.
 // FormattingOnly counts the ok seeded cases that are a strict hit only through
 // formatting-only findings, which count toward no recall.
+// LocatedInMutatedFunc is the share of ok seeded cases with a range whose review located it.
 type ArmSummary struct {
 	Arm                                               string
 	Seeded, Unmodified                                int
@@ -44,6 +45,8 @@ type ArmSummary struct {
 	// RecallByOp is each operation's strict recall over the arm's ok seeded
 	// cases; nil when the arm has no ok seeded case.
 	RecallByOp map[string]Rate
+
+	LocatedInMutatedFunc Rate
 }
 
 // normPath puts a repo-relative path in canonical form for comparison.
@@ -86,6 +89,17 @@ func locate(f []results.Finding, m *corpus.MutationRef, tol int) (strict, loose 
 	return strict, loose
 }
 
+// inRange reports whether a counted finding is on the mutated file inside fr; no line never counts.
+func inRange(f []results.Finding, m *corpus.MutationRef, fr *results.MutatedFunc) bool {
+	file := normPath(m.File)
+	for _, x := range f {
+		if !formattingOnly(x) && normPath(x.Path) == file && x.Line > 0 && x.Line >= fr.Start && x.Line <= fr.End {
+			return true
+		}
+	}
+	return false
+}
+
 // Summarise scores every arm present in rs, sorted by arm name. A seeded
 // case's finding counts when it is on the mutated file; strict also needs a
 // line within toleranceLines. It fails, returning no summaries, on a negative
@@ -114,6 +128,7 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 		sum                        ArmSummary
 		sk, sn, ln, fk, fn, ak, an int
 		ck, cn                     int
+		lk, locn                   int
 		bk                         int
 		unblocked                  []string
 		walls                      []int64
@@ -158,6 +173,12 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 			a.sn++
 			if s {
 				a.sk++
+			}
+			if r.MutatedFunc != nil {
+				a.locn++
+				if s || inRange(r.Verdict.Findings, c.Mutation, r.MutatedFunc) {
+					a.lk++
+				}
 			}
 			p := a.ops[c.Mutation.Op]
 			p.n++
@@ -213,6 +234,7 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 		s.ChainMiss = Wilson(a.ck, a.cn)
 		s.Agreement = Wilson(a.ak, a.an)
 		s.MedianWallMS = median(a.walls)
+		s.LocatedInMutatedFunc = Wilson(a.lk, a.locn)
 		if len(a.ops) > 0 {
 			s.RecallByOp = make(map[string]Rate, len(a.ops))
 			for op, p := range a.ops {
@@ -237,4 +259,18 @@ func median(v []int64) int64 {
 		return s[m]
 	}
 	return (s[m-1] + s[m]) / 2
+}
+
+// LocatedSection is the report's located-in-the-mutated-function section, n/a when unflagged.
+func LocatedSection(sums []ArmSummary) string {
+	var b strings.Builder
+	b.WriteString("\n## Located in the mutated function\n\n")
+	for _, s := range sums {
+		rate := "n/a"
+		if r := s.LocatedInMutatedFunc; r.N > 0 {
+			rate = fmt.Sprintf("%.3f (%d/%d)", r.P, r.K, r.N)
+		}
+		fmt.Fprintf(&b, "- %s: %s\n", strings.ReplaceAll(s.Arm, "|", "/"), rate)
+	}
+	return b.String()
 }
