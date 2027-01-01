@@ -70,6 +70,12 @@ func (v Verdict) Validate() error {
 	return nil
 }
 
+// MutatedFunc is the inclusive line range of the top-level function containing a seeded mutation.
+type MutatedFunc struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
+}
+
 // Result is one case reviewed by one arm. Status "error" means om failed or
 // timed out; Verdict is then the zero value and Err says why.
 type Result struct {
@@ -82,6 +88,8 @@ type Result struct {
 	OmVersion    string  `json:"om_version,omitempty"`
 	RubricSHA256 string  `json:"rubric_sha256,omitempty"`
 	RunStarted   string  `json:"run_started,omitempty"`
+
+	MutatedFunc *MutatedFunc `json:"mutated_func,omitempty"`
 }
 
 // Validate rejects a result that could not be scored or stored safely.
@@ -91,6 +99,9 @@ func (r Result) Validate() error {
 	}
 	if !SafeName(r.Arm) {
 		return fmt.Errorf("results: unsafe arm %q", r.Arm)
+	}
+	if mf := r.MutatedFunc; mf != nil && (mf.Start < 1 || mf.End < mf.Start) {
+		return fmt.Errorf("results: invalid mutated_func %d..%d", mf.Start, mf.End)
 	}
 	switch r.Status {
 	case StatusOK:

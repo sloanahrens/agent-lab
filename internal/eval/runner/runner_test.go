@@ -590,3 +590,40 @@ func TestCorruptStoredResultIsError(t *testing.T) {
 }
 
 func writeFile(path, s string) error { return os.WriteFile(path, []byte(s), 0o644) }
+
+func TestRunRecordsMutatedFunction(t *testing.T) {
+	t.Parallel()
+	const src = "package p\n\n// doc\nfunc First() int {\n\treturn 1\n}\n\n// Second doc\nfunc Second() int {\n\tx := 1\n\treturn x\n}\n"
+	dir := t.TempDir()
+	if err := errors.Join(writeFile(dir+"/p.go", src), writeFile(dir+"/bad.go", "func (")); err != nil {
+		t.Fatal(err)
+	}
+	b, l := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	m := corpus.Manifest{Version: 1, Seed: 1, Repo: "r", LedgerSHA256: "l", Cases: []corpus.Case{
+		{ID: "seeded", Rig: "r", Bead: "b", Base: b, Landed: l, Kind: corpus.Seeded, Verified: true, Recorded: "ok", Mutation: &corpus.MutationRef{Op: "x", File: "p.go", Line: 10, Orig: "a", New: "b"}},
+		{ID: "nofunc", Rig: "r", Bead: "b", Base: b, Landed: l, Kind: corpus.Seeded, Verified: true, Recorded: "ok", Mutation: &corpus.MutationRef{Op: "x", File: "p.go", Line: 1, Orig: "a", New: "b"}},
+		{ID: "unmodified", Rig: "r", Bead: "b", Base: b, Landed: l, Kind: corpus.Unmodified, Recorded: "ok"},
+		{ID: "missing", Rig: "r", Bead: "b", Base: b, Landed: l, Kind: corpus.Seeded, Verified: true, Recorded: "ok", Mutation: &corpus.MutationRef{Op: "x", File: "nope.go", Line: 1, Orig: "a", New: "b"}},
+		{ID: "bad", Rig: "r", Bead: "b", Base: b, Landed: l, Kind: corpus.Seeded, Verified: true, Recorded: "ok", Mutation: &corpus.MutationRef{Op: "x", File: "bad.go", Line: 1, Orig: "a", New: "b"}},
+		{ID: "escape", Rig: "r", Bead: "b", Base: b, Landed: l, Kind: corpus.Seeded, Verified: true, Recorded: "ok", Mutation: &corpus.MutationRef{Op: "x", File: "../p.go", Line: 1, Orig: "a", New: "b"}},
+	}}
+	var logs []string
+	f := newFake()
+	o := Options{Manifest: m, Arms: arms[:1], ResultsRoot: t.TempDir(), Date: date, Parallel: 1,
+		Materialize: func(context.Context, corpus.Case) (string, func() error, error) { return dir, nil, nil },
+		Review:      f.review,
+		Log:         func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }}
+	if _, err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(strings.Join(logs, "\n"), "mutated function not recorded"); n != 4 {
+		t.Errorf("logged %d mutation lines, want 4: %v", n, logs)
+	}
+	want := map[string]*results.MutatedFunc{"seeded": {Start: 9, End: 12}}
+	for _, c := range m.Cases {
+		got := stored(t, o, "flash", c.ID).MutatedFunc
+		if w := want[c.ID]; (got == nil) != (w == nil) || got != nil && *got != *w {
+			t.Errorf("%s: MutatedFunc = %v, want %v", c.ID, got, w)
+		}
+	}
+}
