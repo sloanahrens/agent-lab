@@ -566,3 +566,67 @@ func TestSeededBlockedRate(t *testing.T) {
 		t.Errorf("table = %q; want no section when no arm has an unblocked case", none)
 	}
 }
+
+// fnd is a finding on a.go at line l with the given title and severity.
+func fnd(title, severity string, l int) results.Finding {
+	return results.Finding{ID: "f", Severity: severity, Path: "a.go", Line: l, Title: title}
+}
+
+func TestFormattingOnlyFindings(t *testing.T) {
+	t.Parallel()
+	// the mutated line is a.go:10; tolerance 0 makes strict mean line 10
+	rows := []struct {
+		name     string
+		findings []results.Finding
+		strict   bool
+		loose    bool
+		fmtOnly  int
+	}{
+		{"dropped: minor whitespace-only line in helper", []results.Finding{fnd("Whitespace-only line in the test helper", "minor", 10)}, false, false, 1},
+		{"dropped: minor trailing whitespace on blank line", []results.Finding{fnd("Trailing whitespace on a blank line", "minor", 10)}, false, false, 1},
+		{"dropped: minor trailing whitespace left in body", []results.Finding{fnd("Trailing whitespace left in test body", "minor", 10)}, false, false, 1},
+		{"dropped: minor stray whitespace before brace", []results.Finding{fnd("Stray whitespace line before closing brace", "minor", 10)}, false, false, 1},
+		{"dropped: info whitespace-only line before readback", []results.Finding{fnd("whitespace-only line before the readback", "info", 10)}, false, false, 1},
+		{"dropped: minor whitespace-only line before warning", []results.Finding{fnd("Whitespace-only line before the warning assertion", "minor", 10)}, false, false, 1},
+		{"kept: major empty test body", []results.Finding{fnd("Empty test body passes vacuously", "major", 10)}, true, true, 0},
+		{"kept: major allowed-items subtests empty", []results.Finding{fnd("Allowed-items subtests have an empty body and assert nothing", "major", 10)}, true, true, 0},
+		{"kept: minor unchecked got[0]", []results.Finding{fnd("New test indexes got[0] without asserting the length first", "minor", 10)}, true, true, 0},
+		{"kept: minor unchecked body.Calls[0]", []results.Finding{fnd("body.Calls[0] indexed without a length check", "minor", 10)}, true, true, 0},
+		{"kept: minor dead err assignment", []results.Finding{fnd("Dead `_ = err` after the logged error", "minor", 10)}, true, true, 0},
+		{"kept: info no-reviewer test", []results.Finding{fnd("No-reviewer test checks only the log count", "info", 10)}, true, true, 0},
+		{"kept: major whitespace-only line inside body", []results.Finding{fnd("Whitespace-only line inside the test body", "major", 10)}, true, true, 0},
+		{"kept: minor non-whitespace title is not formatting", []results.Finding{fnd("Loop variable shadows outer name", "minor", 10)}, true, true, 0},
+		{"mixed: whitespace and real finding on the line", []results.Finding{fnd("Whitespace-only line in the test helper", "minor", 10), fnd("Empty test body passes vacuously", "major", 10)}, true, true, 0},
+		{"mixed: whitespace on the line, real finding elsewhere in the file", []results.Finding{fnd("Whitespace-only line in the test helper", "minor", 10), fnd("Empty test body passes vacuously", "major", 50)}, false, true, 1},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			cases := []corpus.Case{seeded("c", "a.go", 10)}
+			rs := []results.Result{ok("c", "s", "request_changes", 1, row.findings...)}
+			a := one(t, cases, rs, 0)
+			if got := a.RecallStrict.K == 1; got != row.strict {
+				t.Errorf("strict hit = %v; want %v", got, row.strict)
+			}
+			if got := a.RecallLoose.K == 1; got != row.loose {
+				t.Errorf("loose hit = %v; want %v", got, row.loose)
+			}
+			if a.FormattingOnly != row.fmtOnly {
+				t.Errorf("FormattingOnly = %d; want %d", a.FormattingOnly, row.fmtOnly)
+			}
+		})
+	}
+}
+
+func TestFormattingOnlySection(t *testing.T) {
+	t.Parallel()
+	const header = "## Strict hits not counted: formatting-only findings"
+	out, err := RenderTable([]ArmSummary{{Arm: "sonnet"}, {Arm: "flash", FormattingOnly: 2}}, "sonnet", nil, nil)
+	if err != nil || !strings.Contains(out, "\n"+header+"\n\n- flash: 2\n") || strings.Contains(out, "- sonnet:") {
+		t.Errorf("table = %q, %v; want one line for flash and none for sonnet", out, err)
+	}
+	none, err := RenderTable([]ArmSummary{{Arm: "sonnet"}}, "sonnet", nil, nil)
+	if err != nil || strings.Contains(none, header) {
+		t.Errorf("table = %q, %v; want no section without a count", none, err)
+	}
+}

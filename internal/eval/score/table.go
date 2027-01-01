@@ -49,6 +49,7 @@ func RenderTable(sums []ArmSummary, baseline string, cmp []Comparison, costCells
 	}
 	b.WriteString(kindTable(sums))
 	b.WriteString(unblockedSection(sums))
+	b.WriteString(formattingSection(sums))
 	b.WriteString("\n## Known limits\n\n")
 	b.WriteString("- There is one review per case per arm, so run-to-run noise is not measured.\n")
 	b.WriteString("- Mutants are synthetic and may not resemble real defects.\n")
@@ -100,6 +101,21 @@ func unblockedSection(sums []ArmSummary) string {
 			b.WriteString("\n## Seeded defects not blocked\n\n")
 		}
 		fmt.Fprintf(&b, "- %s: %s\n", strings.ReplaceAll(s.Arm, "|", "/"), strings.Join(s.Unblocked, ", "))
+	}
+	return b.String()
+}
+
+// formattingSection lists the arms with a formatting-only count; "" if none.
+func formattingSection(sums []ArmSummary) string {
+	var b strings.Builder
+	for _, s := range sums {
+		if s.FormattingOnly == 0 {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("\n## Strict hits not counted: formatting-only findings\n\n")
+		}
+		fmt.Fprintf(&b, "- %s: %d\n", strings.ReplaceAll(s.Arm, "|", "/"), s.FormattingOnly)
 	}
 	return b.String()
 }
