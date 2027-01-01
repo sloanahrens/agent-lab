@@ -42,6 +42,7 @@ type evalDeps struct {
 	ReadFile       func(string) ([]byte, error) // reads a manifest; nil means os.ReadFile
 	ProbeDir       func(string) error           // probes the verify log dir; nil means probeVerifyLogDir
 	AppendLimit    func(string, string) error   // appends the monthly limit to summary.md; nil means appendMonthlyLimit
+	RebuildTimeout time.Duration                // bounds the monthly om rebuild's three steps; zero means 10 minutes
 	Now            func() time.Time
 	Stdout, Stderr io.Writer
 	Getenv         func(string) string

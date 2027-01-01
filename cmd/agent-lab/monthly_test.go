@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sloanahrens/agent-lab/internal/eval/corpus"
 	"github.com/sloanahrens/agent-lab/internal/eval/execx"
@@ -108,6 +110,32 @@ func (h *harness) monthlyArgs(extra ...string) []string {
 	return append([]string{"monthly", "--config", h.cfg, "--manifest", h.manifestPath(),
 		"--repo", "/repo", "--results", h.resultsRoot(), "--baseline", h.baselinePath(),
 		"--live-om", h.liveOM()}, extra...)
+}
+
+// fetchBlockExec blocks git fetch until its context ends and records whether
+// the escalate call ran on an unexpired context. guard, owned by the test,
+// bounds the block so a deadline that never cancels fails the test by name.
+type fetchBlockExec struct {
+	execx.Exec
+	guard    context.Context
+	gtCalled bool
+	gtErr    error
+}
+
+func (e *fetchBlockExec) Run(ctx context.Context, dir string, env []string, name string, args ...string) (execx.Output, error) {
+	if name == "git" && len(args) > 0 && args[0] == "fetch" {
+		select {
+		case <-ctx.Done():
+			return execx.Output{}, ctx.Err()
+		case <-e.guard.Done():
+			return execx.Output{}, errors.New("rebuildOM did not cancel the fetch")
+		}
+	}
+	if name == "gt" {
+		e.gtCalled = true
+		e.gtErr = ctx.Err()
+	}
+	return e.Exec.Run(ctx, dir, env, name, args...)
 }
 
 // omVersion is one fake `om version` answer.
@@ -254,6 +282,7 @@ func TestEvalMonthly(t *testing.T) {
 		{"results required and absolute", []string{"--results", "rel"}, nil, "--results must be a required absolute path"},
 		{"baseline required and absolute", []string{"--baseline", "rel"}, nil, "--baseline must be a required absolute path"},
 		{"live-om required and absolute", []string{"--live-om", ""}, nil, "--live-om must be a required absolute path"},
+		{"om-src relative", []string{"--om-src", "rel"}, nil, "--om-src must be an absolute path"},
 		{"unknown extra arm", []string{"--arms", "nope"}, nil, "unknown arm"},
 		{"runner fails", nil, func(h *harness) { h.mixedManifest(1, 1); h.failU1() }, "runner failed"},
 		{"runner fails before any result", nil, func(h *harness) { h.mixedManifest(0, 1); h.failU1() }, `baseline arm "sonnet" has no results`},
@@ -700,6 +729,108 @@ func TestEvalMonthly(t *testing.T) {
 			}
 		})
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	fetch := "git fetch --quiet origin"
+	checkout := "git checkout --quiet --detach " + sha
+	build := "go build -ldflags -X main.version=" + sha + " -o " + filepath.Join(filepath.Dir(exe), "om") + " ./cmd/om"
+	rebuilt := []string{"om version", "om version", fetch, checkout, build, "om version"}
+	for _, tc := range []struct {
+		name, live, fail, want string
+		first                  omVersion
+		ok, err                bool
+		exit                   int
+		after                  *omVersion
+		ran                    []string
+	}{
+		{name: "matches without a rebuild", live: sha, first: omVersion{out: "om version " + sha + "\n"}, ok: true, ran: []string{"om version", "om version"}},
+		{name: "rebuilds and runs on when versions differ", live: sha, first: omVersion{out: "om version 0.9.9\n"}, ok: true, after: &omVersion{out: "om version " + sha + "\n"}, ran: rebuilt},
+		{name: "rebuilds and runs on when the harness om cannot answer", live: sha, first: omVersion{err: errors.New("not executable")}, ok: true, after: &omVersion{out: "om version " + sha + "\n"}, ran: rebuilt},
+		{name: "refuses a version that is not 40 hex digits", live: "1.2.3", want: "40 lowercase hex digits", first: omVersion{out: "om version 0.9.9\n"}, ran: []string{"om version", "om version"}},
+		{name: "refuses a version with uppercase hex", live: strings.ToUpper(sha), want: "40 lowercase hex digits", first: omVersion{out: "om version 0.9.9\n"}, ran: []string{"om version", "om version"}},
+		{name: "refuses a fetch error", live: sha, fail: "fetch", want: "om rebuild: fetch", first: omVersion{out: "om version 0.9.9\n"}, err: true, ran: []string{"om version", "om version", fetch}},
+		{name: "refuses a checkout nonzero exit", live: sha, fail: "checkout", want: "om rebuild: checkout exited 1", first: omVersion{out: "om version 0.9.9\n"}, exit: 1, ran: []string{"om version", "om version", fetch, checkout}},
+		{name: "refuses a build error", live: sha, fail: "build", want: "om rebuild: build", first: omVersion{out: "om version 0.9.9\n"}, err: true, ran: []string{"om version", "om version", fetch, checkout, build}},
+		{name: "refuses a version still different after the build", live: sha, want: "differs from live om", first: omVersion{out: "om version 0.9.9\n"}, after: &omVersion{out: "om version 0.9.9\n"}, ran: rebuilt},
+		{name: "refuses a harness om still silent after the build", live: sha, want: "harness om version", first: omVersion{out: "om version 0.9.9\n"}, after: &omVersion{err: errors.New("not executable")}, ran: rebuilt},
+	} {
+		t.Run("om-src "+tc.name+" before any review", func(t *testing.T) {
+			t.Parallel()
+			h := newMonthlyHarness(t)
+			h.mixedManifest(1, 1)
+			src := filepath.Join(h.dir, "om-src")
+			h.versions[h.liveOM()] = omVersion{out: "om version " + tc.live + "\n"}
+			h.versions["om"] = tc.first
+			base := h.fake.Handler
+			h.fake.Handler = func(c execx.Call) (execx.Output, error) {
+				if c.Dir != src || len(c.Args) == 0 {
+					return base(c)
+				}
+				if tc.after != nil && c.Name == "go" && c.Args[0] == "build" {
+					h.versions["om"] = *tc.after
+				}
+				if c.Args[0] == tc.fail {
+					if tc.err {
+						return execx.Output{}, errors.New("step broke")
+					}
+					return execx.Output{Exit: tc.exit}, nil
+				}
+				if c.Name == "go" && c.Args[0] == "build" {
+					return execx.Output{}, nil
+				}
+				return base(c)
+			}
+			h.expect(t, h.monthlyArgs("--rebase", "--om-src", src), tc.ok, tc.want)
+			var got []string
+			for _, c := range h.calls() {
+				switch {
+				case c.Dir == src:
+					got = append(got, c.Name+" "+strings.Join(c.Args, " "))
+				case (c.Name == "om" || c.Name == h.liveOM()) && len(c.Args) > 0 && c.Args[0] == "version":
+					got = append(got, "om version")
+				}
+			}
+			if !reflect.DeepEqual(got, tc.ran) {
+				t.Errorf("calls = %q, want %q", got, tc.ran)
+			}
+			if !tc.ok {
+				checkEscalate(t, h)
+				if _, err := os.Stat(h.baselinePath()); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s wrote the baseline: %v", tc.name, err)
+				}
+			}
+			if n := len(h.reviewArgs); (n == 2) != tc.ok {
+				t.Errorf("%d reviews for %s, want 2 only on success", n, tc.name)
+			}
+		})
+	}
+	t.Run("om-src rebuild deadline expires on a hanging fetch and escalates on the run context", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		src := filepath.Join(h.dir, "om-src")
+		h.versions[h.liveOM()] = omVersion{out: "om version " + sha + "\n"}
+		h.versions["om"] = omVersion{out: "om version 0.9.9\n"}
+		guard, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		blocked := &fetchBlockExec{Exec: h.fake, guard: guard}
+		h.d.X = blocked
+		h.d.RebuildTimeout = time.Nanosecond
+		h.expect(t, h.monthlyArgs("--rebase", "--om-src", src), false, "om rebuild: fetch: context deadline exceeded")
+		checkEscalate(t, h)
+		if !blocked.gtCalled || blocked.gtErr != nil {
+			t.Errorf("gt escalate called=%v with context err %v; want one call on an unexpired context", blocked.gtCalled, blocked.gtErr)
+		}
+		if len(h.reviewArgs) != 0 {
+			t.Errorf("%d reviews ran after the rebuild deadline", len(h.reviewArgs))
+		}
+		if _, err := os.Stat(h.baselinePath()); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("expired rebuild wrote the baseline: %v", err)
+		}
+	})
 	for _, tc := range []struct {
 		name string
 		set  func(h *harness)
