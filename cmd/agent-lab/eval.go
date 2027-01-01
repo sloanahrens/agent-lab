@@ -43,6 +43,7 @@ type evalDeps struct {
 	ProbeDir       func(string) error           // probes the verify log dir; nil means probeVerifyLogDir
 	AppendLimit    func(string, string) error   // appends the monthly limit to summary.md; nil means appendMonthlyLimit
 	RebuildTimeout time.Duration                // bounds the monthly om rebuild's three steps; zero means 10 minutes
+	CallTimeout    time.Duration                // bounds each monthly om version read and the escalation; zero means 2 minutes
 	Now            func() time.Time
 	Stdout, Stderr io.Writer
 	Getenv         func(string) string

@@ -138,6 +138,43 @@ func (e *fetchBlockExec) Run(ctx context.Context, dir string, env []string, name
 	return e.Exec.Run(ctx, dir, env, name, args...)
 }
 
+// blockExec blocks each call that blocks matches until its context ends, and
+// records it first. guard, owned by the test, bounds the block so a call whose
+// deadline never cancels it fails the test by name.
+type blockExec struct {
+	execx.Exec
+	blocks  func(name string, args []string) bool
+	guard   context.Context
+	blocked []execx.Call
+}
+
+func (e *blockExec) Run(ctx context.Context, dir string, env []string, name string, args ...string) (execx.Output, error) {
+	if e.blocks(name, args) {
+		e.blocked = append(e.blocked, execx.Call{Name: name, Args: args})
+		select {
+		case <-ctx.Done():
+			return execx.Output{}, ctx.Err()
+		case <-e.guard.Done():
+			return execx.Output{}, errors.New("the job did not cancel the call")
+		}
+	}
+	return e.Exec.Run(ctx, dir, env, name, args...)
+}
+
+// blockCalls makes the matching calls return only when their context ends, and
+// sets the monthly call timeout to one nanosecond so those contexts expire.
+func (h *harness) blockCalls(blocks func(name string, args []string) bool) *blockExec {
+	guard, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	h.t.Cleanup(cancel)
+	b := &blockExec{Exec: h.d.X, blocks: blocks, guard: guard}
+	h.d.X = b
+	h.d.CallTimeout = time.Nanosecond
+	return b
+}
+
+// isVersion reports whether args are those of `om version`.
+func isVersion(args []string) bool { return len(args) > 0 && args[0] == "version" }
+
 // omVersion is one fake `om version` answer.
 type omVersion struct {
 	out string
@@ -312,6 +349,14 @@ func TestEvalMonthly(t *testing.T) {
 			h.write(h.manifestPath(), "{")
 			h.failGt(nil, execx.Output{Exit: 1})
 		}, "escalate exited 1"},
+		{"live om version read expires", nil, func(h *harness) {
+			h.mixedManifest(1, 1)
+			h.blockCalls(func(name string, args []string) bool { return name == h.liveOM() && isVersion(args) })
+		}, "invalid run: live om version: omrun: om version: context deadline exceeded"},
+		{"harness om version read expires", nil, func(h *harness) {
+			h.mixedManifest(1, 1)
+			h.blockCalls(func(name string, args []string) bool { return name == "om" && isVersion(args) })
+		}, "invalid run: harness om version: omrun: om version: context deadline exceeded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -807,6 +852,20 @@ func TestEvalMonthly(t *testing.T) {
 			}
 		})
 	}
+	t.Run("escalation deadline expires and stderr keeps the run's reason", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		h.write(h.manifestPath(), "{")
+		b := h.blockCalls(func(name string, _ []string) bool { return name == "gt" })
+		h.expect(t, h.monthlyArgs("--rebase"), false, "monthly: invalid run: corpus:")
+		if !strings.Contains(h.stderr.String(), "monthly: escalate timed out after ") {
+			t.Errorf("stderr %q does not say the escalation timed out", h.stderr.String())
+		}
+		if len(b.blocked) != 1 || len(b.blocked[0].Args) == 0 || b.blocked[0].Args[0] != "escalate" {
+			t.Errorf("blocked gt calls = %v; want one escalate", b.blocked)
+		}
+	})
 	t.Run("om-src rebuild deadline expires on a hanging fetch and escalates on the run context", func(t *testing.T) {
 		t.Parallel()
 		h := newMonthlyHarness(t)
