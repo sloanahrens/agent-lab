@@ -73,3 +73,9 @@ To rebuild the job's `om`: run `<live om> version`, check out the om repo at tha
 commit, and run
 `go build -ldflags "-X main.version=<the printed string>" -o <job bin folder>/om ./cmd/om`;
 both `om version` outputs must then be identical.
+
+`agent-lab eval monthly --print-plist` directs the job's standard output and
+standard error to `monthly.log` directly under the `--results` directory;
+launchd creates no directories, so that directory must already exist (the first
+baseline run makes it). A job installed before this change has no log paths:
+print its plist again and load it again.

@@ -329,8 +329,12 @@ func monthlyPlist(d evalDeps, cfgPath, manifest, repo, root, baseline, liveOM, a
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(&b, "\t<key>WorkingDirectory</key>\n\t<string>%s</string>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>HOME</key>\n\t\t<string>%s</string>\n\t\t<key>PATH</key>\n\t\t<string>%s</string>\n\t</dict>\n\t<key>StartCalendarInterval</key>\n\t<dict>\n\t\t<key>Day</key>\n\t\t<integer>1</integer>\n\t\t<key>Hour</key>\n\t\t<integer>3</integer>\n\t\t<key>Minute</key>\n\t\t<integer>0</integer>\n\t</dict>\n</dict>\n</plist>\n",
-		ewd, ehome, epath)
+	elog, err := esc(filepath.Join(root, "monthly.log"))
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(&b, "\t<key>WorkingDirectory</key>\n\t<string>%s</string>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>HOME</key>\n\t\t<string>%s</string>\n\t\t<key>PATH</key>\n\t\t<string>%s</string>\n\t</dict>\n\t<key>StandardOutPath</key>\n\t<string>%s</string>\n\t<key>StandardErrorPath</key>\n\t<string>%s</string>\n\t<key>StartCalendarInterval</key>\n\t<dict>\n\t\t<key>Day</key>\n\t\t<integer>1</integer>\n\t\t<key>Hour</key>\n\t\t<integer>3</integer>\n\t\t<key>Minute</key>\n\t\t<integer>0</integer>\n\t</dict>\n</dict>\n</plist>\n",
+		ewd, ehome, epath, elog, elog)
 	_, err = fmt.Fprint(d.Stdout, b.String())
 	return err
 }
