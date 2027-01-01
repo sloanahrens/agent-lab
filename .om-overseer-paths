@@ -1,0 +1,3 @@
+# Files a person confirms instead of om; the lander reads this list.
+config/eval.json
+eval/corpus/om-review/manifest.json
