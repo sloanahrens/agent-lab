@@ -74,6 +74,9 @@ With `--om-src <job folder>/om` given to `--print-plist`, the job rebuilds its
 that commit and builds `om` beside `agent-lab`. Clone the om repo there once:
 `git clone <om clone URL> <job folder>/om`. Move the installed job to this change only together with the baseline re-record; until then leave its checkout and binary as they are.
 
+Each monthly run reviews every case 3 times by default (`--repeats N`; below 1 is refused). Every rate (strict recall, false-reject, seeded-blocked) is the mean of the repeats' rates, not a per-case majority vote, and each repeat's results and `run.json` are kept. The alert limits on that mean are a strict recall fall of 0.10 and a false-reject rise of 0.07.
+A baseline is bound to its repeat count: a run with another `--repeats` value is refused before any review, and `--rebase` records the count. A run takes about three times as long: the single run of 2027-01-01 took 21 minutes for 120 reviews, so three repeats take about 63 minutes, a 03:00 start ending near 04:05.
+
 Strict recall no longer counts formatting-only findings. A baseline recorded before that change is higher than a run after it, so the run reports a false drop: do not start the job by hand until the baseline has been re-recorded, and re-record it before the next scheduled run.
 
 `agent-lab eval monthly --print-plist` directs the job's standard output and

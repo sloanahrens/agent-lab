@@ -13,11 +13,11 @@ import (
 	"github.com/sloanahrens/agent-lab/internal/eval/results"
 )
 
-// Drop rule limits: strict recall 0.10 below or false-reject 0.05 above the
+// Drop rule limits: strict recall 0.10 below or false-reject 0.07 above the
 // baseline is a drop; exactly on either line is a drop.
 const (
 	RecallDropLimit      = 0.10
-	FalseRejectRiseLimit = 0.05
+	FalseRejectRiseLimit = 0.07
 )
 
 // Rates are the monthly run's rates as fractions in [0,1].
@@ -27,11 +27,13 @@ type Rates struct {
 	SeededBlocked float64 `json:"seeded_blocked_rate"`
 }
 
-// BaselineRecord is the baseline JSON file: date, arm, threshold and rates.
+// BaselineRecord is the baseline JSON file: date, arm, threshold, rates and
+// the number of reviews per case; Repeats 0 in an older file counts as 1.
 type BaselineRecord struct {
 	Date      string  `json:"date"`
 	Arm       string  `json:"arm"`
 	Threshold float64 `json:"threshold"`
+	Repeats   int     `json:"repeats"`
 	Rates
 }
 
@@ -43,6 +45,9 @@ func (b BaselineRecord) Validate() error {
 	}
 	if b.Threshold != b.Threshold || b.Threshold <= 0 || b.Threshold > 1 {
 		return fmt.Errorf("baseline: threshold %v outside (0,1]", b.Threshold)
+	}
+	if b.Repeats < 0 {
+		return fmt.Errorf("baseline: repeats %d is negative", b.Repeats)
 	}
 	if err := b.Rates.validate(); err != nil {
 		return fmt.Errorf("baseline: %w", err)

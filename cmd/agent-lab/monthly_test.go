@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -240,7 +241,7 @@ func plistStrings(t *testing.T, doc string) []string {
 // oldBaseline writes a baseline for the sonnet arm.
 func (h *harness) oldBaseline(recall, falseReject float64) {
 	h.t.Helper()
-	rec := score.BaselineRecord{Date: "2026-09-01", Arm: "sonnet", Threshold: 0.6,
+	rec := score.BaselineRecord{Date: "2026-09-01", Arm: "sonnet", Threshold: 0.6, Repeats: 3,
 		Rates: score.Rates{RecallStrict: recall, FalseReject: falseReject}}
 	if err := score.WriteBaseline(h.baselinePath(), rec); err != nil {
 		h.t.Fatal(err)
@@ -322,6 +323,10 @@ func TestEvalMonthly(t *testing.T) {
 		{"om-src relative", []string{"--om-src", "rel"}, nil, "--om-src must be an absolute path"},
 		{"unknown extra arm", []string{"--arms", "nope"}, nil, "unknown arm"},
 		{"runner fails", nil, func(h *harness) { h.mixedManifest(1, 1); h.failU1() }, "runner failed"},
+		{"repeat 2 results unreadable", nil, func(h *harness) {
+			h.mixedManifest(1, 1)
+			h.write(filepath.Join(h.resultsRoot(), "2026-10-11", "repeat", "2", "sonnet", "corrupt.json"), "{")
+		}, "repeat 2"},
 		{"runner fails before any result", nil, func(h *harness) { h.mixedManifest(0, 1); h.failU1() }, `baseline arm "sonnet" has no results`},
 		{"results cannot be read", nil, func(h *harness) {
 			h.mixedManifest(1, 1)
@@ -440,7 +445,7 @@ func TestEvalMonthly(t *testing.T) {
 	}{
 		{"pass keeps the baseline", 0, 0, nil, "", true, "", nil},
 		{"rebase replaces the baseline", 0.9, 0, []string{"--rebase"}, "", true, "", func(t *testing.T, h *harness) {
-			if rec, _, err := score.ReadBaseline(h.baselinePath()); err != nil || rec.Date != "2026-10-11" || rec.RecallStrict != 0 {
+			if rec, _, err := score.ReadBaseline(h.baselinePath()); err != nil || rec.Date != "2026-10-11" || rec.RecallStrict != 0 || rec.Repeats != 3 {
 				t.Fatalf("rebased baseline = %+v, %v", rec, err)
 			}
 		}},
@@ -615,6 +620,7 @@ func TestEvalMonthly(t *testing.T) {
 			{"bad flag", []string{"--print-plist", "--wat"}, "bad flags"},
 			{"relative results", []string{"--print-plist", "--results", "rel"}, "--results must be a required absolute path"},
 			{"relative om-src", []string{"--print-plist", "--om-src", "rel"}, "--om-src must be an absolute path"},
+			{"repeats 0", []string{"--print-plist", "--repeats", "0"}, "--repeats must be at least 1"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -869,7 +875,7 @@ func TestEvalMonthly(t *testing.T) {
 				}
 				return base(c)
 			}
-			h.expect(t, h.monthlyArgs("--rebase", "--om-src", src), tc.ok, tc.want)
+			h.expect(t, h.monthlyArgs("--rebase", "--om-src", src, "--repeats", "1"), tc.ok, tc.want)
 			var got []string
 			for _, c := range h.calls() {
 				switch {
@@ -994,7 +1000,7 @@ func TestEvalMonthly(t *testing.T) {
 		h := newMonthlyHarness(t)
 		h.mixedManifest(1, 1)
 		h.storeResult("s1", "sonnet")
-		h.expect(t, h.monthlyArgs("--rebase"), true, "")
+		h.expect(t, h.monthlyArgs("--rebase", "--repeats", "1"), true, "")
 		if len(h.reviewArgs) != 1 {
 			t.Fatalf("%d reviews, want only the unstored case", len(h.reviewArgs))
 		}
@@ -1029,6 +1035,88 @@ func TestEvalMonthly(t *testing.T) {
 		}
 		if want := h.sonnetEntry(); !reflect.DeepEqual(rec.Arms[0], want) {
 			t.Errorf("run.json entry = %+v, want %+v", rec.Arms[0], want)
+		}
+	})
+	t.Run("three repeats store three result sets", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		h.expect(t, h.monthlyArgs("--rebase"), true, "")
+		date := filepath.Join(h.resultsRoot(), "2026-10-11")
+		for _, rc := range []struct{ root, date string }{{h.resultsRoot(), "2026-10-11"}, {filepath.Join(date, "repeat"), "2"}, {filepath.Join(date, "repeat"), "3"}} {
+			dir := filepath.Join(rc.root, rc.date, "sonnet")
+			if rs, err := results.Read(dir); err != nil || len(rs) != 2 {
+				t.Fatalf("%s: %d results, %v; want 2", dir, len(rs), err)
+			}
+			if rec, found, err := results.ReadRun(rc.root, rc.date); err != nil || !found || len(rec.Arms) != 1 || rec.Arms[0].Name != "sonnet" {
+				t.Fatalf("run.json %s/%s = %+v, found %v, err %v", rc.root, rc.date, rec, found, err)
+			}
+		}
+	})
+	t.Run("fake verdicts that differ by repeat give the mean rate", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		h.write(h.cfg, strings.Replace(evalConfigJSON, `"parallel": 2`, `"parallel": 1`, 1))
+		base, n := h.fake.Handler, 0
+		h.fake.Handler = func(c execx.Call) (execx.Output, error) {
+			if c.Name == "om" && len(c.Args) > 0 && c.Args[0] != "version" {
+				if n++; n == 3 || n == 5 {
+					return execx.Output{Stdout: []byte(`{"score":0.3,"verdict":"request_changes","findings":[{"id":"f","severity":"major","path":"pkg/x.go","line":4,"title":"t"}]}`)}, nil
+				}
+				if n == 6 {
+					return execx.Output{Stdout: []byte(`{"score":0.3,"verdict":"request_changes","findings":[]}`)}, nil
+				}
+			}
+			return base(c)
+		}
+		h.expect(t, h.monthlyArgs("--rebase"), true, "")
+		if !strings.Contains(h.stdout.String(), "monthly: strict recall 0.667, false-reject 0.333, seeded-blocked 0.667") {
+			t.Fatalf("stdout %q lacks the mean rates", h.stdout.String())
+		}
+		b, err := os.ReadFile(filepath.Join(h.resultsRoot(), "2026-10-11", "summary.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		md := string(b)
+		want := "## Monthly rates over 3 reviews per case\n\nThe tables above are repeat 1 only.\n\n" +
+			"- repeat 1: strict recall 0.000, false-reject 0.000, seeded-blocked 0.000\n- repeat 2: strict recall 1.000, false-reject 0.000, seeded-blocked 1.000\n- repeat 3: strict recall 1.000, false-reject 1.000, seeded-blocked 1.000\n- mean: strict recall 0.667, false-reject 0.333, seeded-blocked 0.667\n"
+		if !strings.Contains(md, want) || strings.Index(md, want) > strings.Index(md, "Limit: om adds") {
+			t.Errorf("summary.md lacks the rates before the limit:\n%s", md)
+		}
+	})
+	t.Run("a 1-repeat baseline is refused with no review run", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		h.write(h.baselinePath(), `{"date":"2026-09-01","arm":"sonnet","threshold":0.6,"recall_strict":0.9,"false_reject_rate":0,"seeded_blocked_rate":0}`)
+		h.expect(t, h.monthlyArgs(), false, "--rebase")
+		checkEscalate(t, h)
+		if msg := h.stderr.String(); !strings.Contains(msg, "1 reviews per case") || !strings.Contains(msg, "uses 3") {
+			t.Errorf("stderr %q does not name both repeat counts", msg)
+		}
+		if len(h.reviewArgs) != 0 {
+			t.Fatalf("%d reviews ran for a 1-repeat baseline", len(h.reviewArgs))
+		}
+	})
+	t.Run("--repeats 0 is refused", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		h.expect(t, h.monthlyArgs("--repeats", "0"), false, "--repeats must be at least 1")
+		checkEscalate(t, h)
+		if len(h.reviewArgs) != 0 {
+			t.Fatalf("%d reviews ran with --repeats 0", len(h.reviewArgs))
+		}
+	})
+	t.Run("the plist carries --repeats 3", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.d.Getenv = func(k string) string { return map[string]string{"HOME": h.dir, "PATH": "/usr/bin"}[k] }
+		h.expect(t, h.monthlyArgs("--print-plist"), true, "")
+		vals := plistStrings(t, h.stdout.String())
+		if i := slices.Index(vals, "--repeats"); i < 0 || i+1 >= len(vals) || vals[i+1] != "3" {
+			t.Fatalf("plist strings %q lack --repeats 3", vals)
 		}
 	})
 }
