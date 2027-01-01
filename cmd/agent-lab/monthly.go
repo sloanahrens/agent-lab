@@ -67,7 +67,10 @@ func evalMonthly(args []string, d evalDeps) error {
 		}
 	}
 	if *printPlist {
-		return monthlyPlist(d, *cfgPath, *manifest, *repo, *resultsRoot, *baselinePath, *liveOM, *armList)
+		if *omSrc != "" && !filepath.IsAbs(*omSrc) {
+			return fmt.Errorf("monthly: --print-plist: --om-src must be an absolute path, got %q", *omSrc)
+		}
+		return monthlyPlist(d, *cfgPath, *manifest, *repo, *resultsRoot, *baselinePath, *liveOM, *omSrc, *armList)
 	}
 	if *omSrc != "" && !filepath.IsAbs(*omSrc) {
 		return failMonthly(ctx, d, fmt.Sprintf("--om-src must be an absolute path, got %q", *omSrc), "unavailable", resultsDir)
@@ -355,7 +358,7 @@ func rebuildOM(ctx context.Context, d evalDeps, omSrc, liveVer string) error {
 // of each month, using the executable path, working directory and environment
 // of this invocation. It never includes --rebase: the recurring job compares
 // against the recorded baseline.
-func monthlyPlist(d evalDeps, cfgPath, manifest, repo, root, baseline, liveOM, arms string) error {
+func monthlyPlist(d evalDeps, cfgPath, manifest, repo, root, baseline, liveOM, omSrc, arms string) error {
 	home, path := d.env("HOME"), d.env("PATH")
 	if home == "" || path == "" {
 		return errors.New("monthly: --print-plist requires HOME and PATH in the environment")
@@ -369,6 +372,9 @@ func monthlyPlist(d evalDeps, cfgPath, manifest, repo, root, baseline, liveOM, a
 		return fmt.Errorf("monthly: --print-plist: working directory: %w", err)
 	}
 	args := []string{exe, "eval", "monthly", "--config", cfgPath, "--manifest", manifest, "--repo", repo, "--results", root, "--baseline", baseline, "--live-om", liveOM}
+	if omSrc != "" {
+		args = append(args, "--om-src", omSrc)
+	}
 	if arms != "" {
 		args = append(args, "--arms", arms)
 	}

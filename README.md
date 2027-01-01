@@ -69,10 +69,10 @@ The monthly job (`agent-lab eval monthly`) scores the baseline arm against the
 recorded baseline. It needs a native `om` first on `PATH` (not the town wrapper)
 and `--live-om` pointing at the town's `om`, whose `version` answers for the live
 reviewer: the run refuses, escalating, when the two `om version` outputs differ.
-To rebuild the job's `om`: run `<live om> version`, check out the om repo at that
-commit, and run
-`go build -ldflags "-X main.version=<the printed string>" -o <job bin folder>/om ./cmd/om`;
-both `om version` outputs must then be identical.
+With `--om-src <job folder>/om` given to `--print-plist`, the job rebuilds its
+`om` from the live version when the harness `om` differs: it fetches, checks out
+that commit and builds `om` beside `agent-lab`. Clone the om repo there once:
+`git clone http://forgejo:3000/sloan/organic-mechanic.git <job folder>/om`.
 
 Strict recall no longer counts formatting-only findings. A baseline recorded before that change is higher than a run after it, so the run reports a false drop: do not start the job by hand until the baseline has been re-recorded, and re-record it before the next scheduled run.
 
@@ -81,3 +81,5 @@ standard error to `monthly.log` directly under the `--results` directory;
 launchd creates no directories, so that directory must already exist (the first
 baseline run makes it). A job installed before this change has no log paths:
 print its plist again and load it again.
+
+The job's upkeep: the `agent-lab` binary and the agentlab checkout under the job's folder are never compared with main, so rebuild and update them after a landing that changes the eval.
