@@ -614,6 +614,7 @@ func TestEvalMonthly(t *testing.T) {
 		}{
 			{"bad flag", []string{"--print-plist", "--wat"}, "bad flags"},
 			{"relative results", []string{"--print-plist", "--results", "rel"}, "--results must be a required absolute path"},
+			{"relative om-src", []string{"--print-plist", "--om-src", "rel"}, "--om-src must be an absolute path"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -665,6 +666,46 @@ func TestEvalMonthly(t *testing.T) {
 		}
 		if strings.Contains(out, logPath) {
 			t.Errorf("plist holds the raw log path %q unescaped:\n%s", logPath, out)
+		}
+	})
+	t.Run("print plist carries om-src only when given", func(t *testing.T) {
+		t.Parallel()
+		h := newMonthlyHarness(t)
+		h.d.Getenv = func(k string) string {
+			return map[string]string{"HOME": "/srv/fixture/home", "PATH": "/usr/bin"}[k]
+		}
+		const src = "/job's&<folder>/om"
+		base := h.monthlyArgs("--print-plist")
+		h.expect(t, base, true, "")
+		withoutOut := h.stdout.String()
+		without := plistStrings(t, withoutOut)
+		for _, v := range without {
+			if v == "--om-src" {
+				t.Errorf("plist without --om-src holds it:\n%s", withoutOut)
+			}
+		}
+		args := append(append([]string{}, base...), "--om-src", src)
+		h.expect(t, args, true, "")
+		out := h.stdout.String()
+		with := plistStrings(t, out)
+		idx := -1
+		for i := 0; i+1 < len(with); i++ {
+			if with[i] == "--om-src" && with[i+1] == src {
+				idx = i
+			}
+		}
+		if idx < 0 {
+			t.Fatalf("parsed plist strings %q lack --om-src %q", with, src)
+		}
+		got := append(append([]string{}, with[:idx]...), with[idx+2:]...)
+		if !reflect.DeepEqual(got, without) {
+			t.Errorf("plist without --om-src %q; with it minus the flag and value %q", without, got)
+		}
+		if strings.Contains(out, src) {
+			t.Errorf("plist holds the raw om-src %q unescaped:\n%s", src, out)
+		}
+		if len(h.fake.Calls()) != 0 {
+			t.Errorf("printing a plist ran commands: %v", h.fake.Calls())
 		}
 	})
 	t.Run("print plist requires HOME and PATH", func(t *testing.T) {
