@@ -191,6 +191,7 @@ func evalMonthly(args []string, d evalDeps) error {
 	var totals score.Rates
 	var locatedSum float64
 	var locatedN int
+	var landingBlocked, landingFalseReject float64
 	for i, oi := range runs {
 		n := i + 1
 		_, runErr := runner.Run(ctx, oi)
@@ -233,6 +234,8 @@ func evalMonthly(args []string, d evalDeps) error {
 		totals.RecallStrict += sum.RecallStrict.P
 		totals.FalseReject += sum.FalseReject.P
 		totals.SeededBlocked += sum.SeededBlocked.P
+		landingBlocked += sum.BlockedAtLanding.P
+		landingFalseReject += sum.FalseRejectAtLanding.P
 		if r := sum.LocatedInMutatedFunc; r.N > 0 {
 			locatedSum += r.P
 			locatedN++
@@ -251,6 +254,7 @@ func evalMonthly(args []string, d evalDeps) error {
 		locatedMean = fmt.Sprintf("%.3f", locatedSum/float64(locatedN))
 	}
 	lines = append(lines, "- mean located in the mutated function: "+locatedMean)
+	lines = append(lines, fmt.Sprintf("- mean at the landing rule: seeded blocked %.3f, false-reject %.3f", landingBlocked/float64(len(runs)), landingFalseReject/float64(len(runs))))
 	if err := appendMonthlyLimit(summary, strings.Join(lines, "\n")); err != nil {
 		return failMonthly(ctx, d, "invalid run: summary rates: "+err.Error(), ratesS, resultsDir)
 	}

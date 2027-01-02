@@ -1146,3 +1146,34 @@ func TestMonthlyLocatedInMutatedFunction(t *testing.T) {
 		}
 	}
 }
+
+func TestMonthlyLandingRule(t *testing.T) {
+	t.Parallel()
+	const majorApprove = `{"score":0.9,"verdict":"approve","findings":[{"id":"f","severity":"major","path":"pkg/x.go","line":10,"title":"t"}]}`
+	for _, tc := range []struct {
+		omOut                 string
+		wantSection, wantMean string
+	}{
+		{majorApprove, "- sonnet: seeded blocked 1.000 (1/1), false-reject 1.000 (1/1)", "- mean at the landing rule: seeded blocked 1.000, false-reject 1.000"},
+		{"", "- sonnet: seeded blocked 0.000 (0/1), false-reject 0.000 (0/1)", "- mean at the landing rule: seeded blocked 0.000, false-reject 0.000"},
+	} {
+		h := newMonthlyHarness(t)
+		h.mixedManifest(1, 1)
+		if tc.omOut != "" {
+			h.omOut = tc.omOut
+		}
+		h.expect(t, h.monthlyArgs("--rebase", "--repeats=1"), true, "")
+		b, err := os.ReadFile(filepath.Join(h.resultsRoot(), "2026-10-11", "summary.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		md := string(b)
+		sec := "\n## At the landing rule\n\n" + tc.wantSection + "\n\n## Located in the mutated function\n"
+		if !strings.Contains(md, sec) || strings.Index(md, "## At the landing rule") > strings.Index(md, "## Known limits") {
+			t.Errorf("summary lacks the landing-rule section before Known limits:\n%s", md)
+		}
+		if !strings.Contains(md, "\n"+tc.wantMean+"\n") {
+			t.Errorf("summary lacks %q:\n%s", tc.wantMean, md)
+		}
+	}
+}

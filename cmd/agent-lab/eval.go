@@ -647,7 +647,7 @@ func evalReport(args []string, d evalDeps) error {
 	if err != nil {
 		return err
 	}
-	md = strings.Replace(md, "\n## Known limits", score.LocatedSection(sums)+"\n## Known limits", 1)
+	md = strings.Replace(md, "\n## Known limits", score.LandingRuleSection(sums)+score.LocatedSection(sums)+"\n## Known limits", 1)
 	if err := os.WriteFile(filepath.Join(*resultsRoot, *date, "summary.md"), []byte(md), 0o644); err != nil {
 		return err
 	}
