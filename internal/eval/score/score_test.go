@@ -2,6 +2,7 @@ package score
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"reflect"
@@ -666,4 +667,55 @@ func TestLocatedInMutatedFunction(t *testing.T) {
 			t.Errorf("invalid range %+v: err = %v", mf, err)
 		}
 	}
+}
+
+func TestLandingRuleRates(t *testing.T) {
+	t.Parallel()
+	sev := func(severity string, n int) []results.Finding {
+		fs := make([]results.Finding, n)
+		for i := range fs {
+			fs[i] = results.Finding{ID: fmt.Sprintf("f%d", i), Severity: severity, Path: "a.go", Line: 10, Title: "t"}
+		}
+		return fs
+	}
+	check := func(name, sv, uv string, sf, uf []results.Finding, wantB, wantF int) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := one(t, []corpus.Case{seeded("s", "a.go", 10), unmod("u", "approve"), chainHalf("h", "approve")}, []results.Result{
+				ok("s", "arm", sv, 1, sf...), ok("u", "arm", uv, 1, uf...), ok("h", "arm", uv, 1, uf...),
+			}, 0)
+			if got := a.BlockedAtLanding; got.K != wantB || got.N != 1 {
+				t.Errorf("BlockedAtLanding = %+v; want %d/1", got, wantB)
+			}
+			if got := a.FalseRejectAtLanding; got.K != wantF || got.N != 1 {
+				t.Errorf("FalseRejectAtLanding = %+v; want %d/1", got, wantF)
+			}
+		})
+	}
+	maj, crit, min5, min6 := sev("major", 1), sev("critical", 1), sev("minor", 5), sev("minor", 6)
+	check("request_changes with no findings", results.VerdictRequestChanges, results.VerdictRequestChanges, nil, nil, 1, 1)
+	check("approve with a major", results.VerdictApprove, results.VerdictApprove, maj, maj, 1, 1)
+	check("approve with a critical", results.VerdictApprove, results.VerdictApprove, crit, crit, 1, 1)
+	check("approve with five minors is not blocked", results.VerdictApprove, results.VerdictApprove, min5, min5, 0, 0)
+	check("approve with six minors", results.VerdictApprove, results.VerdictApprove, min6, min6, 1, 1)
+	check("seeded and unmodified count in their own rate", results.VerdictApprove, results.VerdictApprove, maj, nil, 1, 0)
+	t.Run("no ok case reads n/a", func(t *testing.T) {
+		t.Parallel()
+		a := one(t, []corpus.Case{seeded("s", "a.go", 10), unmod("u", "approve")}, []results.Result{fail("s", "arm"), fail("u", "arm")}, 0)
+		if a.BlockedAtLanding.N != 0 || a.FalseRejectAtLanding.N != 0 {
+			t.Fatalf("rates over errors = %+v, %+v; want N=0", a.BlockedAtLanding, a.FalseRejectAtLanding)
+		}
+		if sec := LandingRuleSection([]ArmSummary{a}); !strings.Contains(sec, "- arm: seeded blocked n/a, false-reject n/a\n") {
+			t.Errorf("section = %q; want n/a for both", sec)
+		}
+	})
+	t.Run("SeededBlocked and FalseReject stay on the verdict", func(t *testing.T) {
+		t.Parallel()
+		a := one(t, []corpus.Case{seeded("s", "a.go", 10), unmod("u", "approve")}, []results.Result{
+			ok("s", "arm", results.VerdictApprove, 1, maj...), ok("u", "arm", results.VerdictApprove, 1, maj...),
+		}, 0)
+		if a.SeededBlocked.K != 0 || a.SeededBlocked.N != 1 || a.FalseReject.K != 0 || a.FalseReject.N != 1 {
+			t.Errorf("SeededBlocked %+v, FalseReject %+v; want 0/1 each", a.SeededBlocked, a.FalseReject)
+		}
+	})
 }

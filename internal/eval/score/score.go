@@ -25,7 +25,9 @@ import (
 // every ok unmodified result.
 // SeededBlocked is the share of the arm's ok seeded cases whose verdict is
 // request_changes; Unblocked is the sorted IDs of the ok seeded cases that were
-// not blocked. Error results enter neither.
+// not blocked. Error results enter neither. BlockedAtLanding and
+// FalseRejectAtLanding apply the landing worker's pass rule over the same
+// cases as SeededBlocked and FalseReject.
 // FormattingOnly counts the ok seeded cases that are a strict hit only through
 // formatting-only findings, which count toward no recall.
 // LocatedInMutatedFunc is the share of ok seeded cases with a range whose review located it.
@@ -37,6 +39,7 @@ type ArmSummary struct {
 	TimeoutRate                                       Rate
 	RecallStrict, RecallLoose, FalseReject, Agreement Rate
 	SeededBlocked                                     Rate
+	BlockedAtLanding, FalseRejectAtLanding            Rate
 	Unblocked                                         []string
 	FormattingOnly                                    int
 	ChainHalves                                       int
@@ -61,6 +64,24 @@ var whiteSpaceTitle = regexp.MustCompile(`(?i)white[- ]?space`)
 // info finding whose title names it. A major or critical finding never is.
 func formattingOnly(f results.Finding) bool {
 	return (f.Severity == "minor" || f.Severity == "info") && whiteSpaceTitle.MatchString(f.Title)
+}
+
+// blockedAtLanding reports whether the landing worker refuses the review:
+// request_changes, any critical or major finding, or more than five minors.
+func blockedAtLanding(v results.Verdict) bool {
+	if v.Verdict == results.VerdictRequestChanges {
+		return true
+	}
+	minor := 0
+	for _, f := range v.Findings {
+		switch f.Severity {
+		case "critical", "major":
+			return true
+		case "minor":
+			minor++
+		}
+	}
+	return minor > 5
 }
 
 // hit reports whether some counted finding names the mutated file (loose) and,
@@ -130,6 +151,7 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 		ck, cn                     int
 		lk, locn                   int
 		bk                         int
+		blk, flk                   int
 		unblocked                  []string
 		walls                      []int64
 		seen                       map[string]bool
@@ -189,6 +211,9 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 			if l {
 				a.ln++
 			}
+			if blockedAtLanding(r.Verdict) {
+				a.blk++
+			}
 			if r.Verdict.Verdict == results.VerdictRequestChanges {
 				a.bk++
 			} else {
@@ -206,6 +231,9 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 				a.fn++
 				if r.Verdict.Verdict == results.VerdictRequestChanges {
 					a.fk++
+				}
+				if blockedAtLanding(r.Verdict) {
+					a.flk++
 				}
 			}
 			a.an++
@@ -228,6 +256,8 @@ func Summarise(cases []corpus.Case, rs []results.Result, toleranceLines int) ([]
 		s.RecallStrict = Wilson(a.sk, a.sn)
 		s.RecallLoose = Wilson(a.ln, a.sn)
 		s.SeededBlocked = Wilson(a.bk, a.sn)
+		s.BlockedAtLanding = Wilson(a.blk, a.sn)
+		s.FalseRejectAtLanding = Wilson(a.flk, a.fn)
 		sort.Strings(a.unblocked)
 		s.Unblocked = a.unblocked
 		s.FalseReject = Wilson(a.fk, a.fn)
@@ -273,4 +303,23 @@ func LocatedSection(sums []ArmSummary) string {
 		fmt.Fprintf(&b, "- %s: %s\n", strings.ReplaceAll(s.Arm, "|", "/"), rate)
 	}
 	return b.String()
+}
+
+// LandingRuleSection is the report's at-the-landing-rule section, n/a when a rate has no cases.
+func LandingRuleSection(sums []ArmSummary) string {
+	var b strings.Builder
+	b.WriteString("\n## At the landing rule\n\n")
+	for _, s := range sums {
+		fmt.Fprintf(&b, "- %s: seeded blocked %s, false-reject %s\n",
+			strings.ReplaceAll(s.Arm, "|", "/"), landingRate(s.BlockedAtLanding), landingRate(s.FalseRejectAtLanding))
+	}
+	return b.String()
+}
+
+// landingRate formats a rate as "0.611 (11/18)", or "n/a" with no cases.
+func landingRate(r Rate) string {
+	if r.N == 0 {
+		return "n/a"
+	}
+	return fmt.Sprintf("%.3f (%d/%d)", r.P, r.K, r.N)
 }
